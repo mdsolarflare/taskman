@@ -1,18 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import GraphRenderer from "./components/GraphRenderer.tsx";
 import EditNodeModal from "./components/EditNodeModal.tsx";
-import { useDisplayTimeZone } from "./hooks/useDisplayTimeZone.ts";
+import { browserTimeZone } from "./hooks/useDisplayTimeZone.ts";
 import DeleteNodeDialog from "./components/DeleteNodeDialog.tsx";
-import type { Graph, GraphNode } from "./types/graph.ts";
+import type { GraphNode, NavFilter } from "./types/graph.ts";
 import {
-  addNode,
-  buildGraphFromYaml,
-  deleteNode,
-  saveGraphToYaml,
-} from "./wasm.ts";
+  dispatch,
+  getSnapshot,
+  hydrateStartup,
+  setEffectHandlers,
+  subscribe,
+} from "./glue.ts";
 import ThemeModal from "./components/ThemeModal.tsx";
 import NavigationPanel from "./components/NavigationPanel.tsx";
-import { readCurrentColors, useTheme } from "./hooks/useTheme.ts";
+import {
+  applyThemeToDom,
+  type ColorMap,
+  getThemeLabel,
+  injectCustomStyle,
+  readCurrentColors,
+  removeCustomStyle,
+} from "./hooks/useTheme.ts";
 import { useAutoSave } from "./hooks/useAutoSave.ts";
 import { usePWA } from "./hooks/usePWA.ts";
 import "./themes.css";
@@ -21,134 +35,143 @@ import "./themes.css";
 // Constants
 // ---------------------------------------------------------------------------
 
-const STORAGE_KEY = "taskman_workspace";
 const SAMPLE_URL = "./sample.yaml";
-
-// ---------------------------------------------------------------------------
-// App state
-// ---------------------------------------------------------------------------
-
-interface AppState {
-  graph: Graph | null;
-  yaml: string | null;
-  loading: boolean;
-  error: string | null;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function saveWorkspace(yaml: string): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, yaml);
-  } catch {
-    // quota exceeded - silently ignore
-  }
-}
-
-function loadSavedWorkspace(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
 function App() {
-  const [state, setState] = useState<AppState>({
-    graph: null,
-    yaml: null,
-    loading: false,
-    error: null,
-  });
+  const { model, layout, nav } = useSyncExternalStore(subscribe, getSnapshot);
 
+  // Ephemeral UI-only state (not domain data).
   const [menuOpen, setMenuOpen] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [editingNodeId, setEditingNodeId] = useState<number | null>(null);
   const [isCreating, setIsCreating] = useState(false);
-  const [addParentId, setAddParentId] = useState<number>(-1); // -1 = root node
+  const [addParentId, setAddParentId] = useState<number | undefined>(undefined);
   const [deletingNodeId, setDeletingNodeId] = useState<number | null>(null);
   const [showThemeModal, setShowThemeModal] = useState(false);
-  const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
   const [navOpen, setNavOpen] = useState(true);
   const [centerTargetNodeId, setCenterTargetNodeId] = useState<number | null>(
     null,
   );
 
-  const theme = useTheme();
   const pwa = usePWA();
-  const displayTz = useDisplayTimeZone();
+  const autoSave = useAutoSave();
+  const autoSaveRef = useRef(autoSave);
+  useEffect(() => {
+    autoSaveRef.current = autoSave;
+  }, [autoSave]);
 
-  // Load YAML into a graph via WASM.
-  const loadYaml = useCallback(async (yaml: string, isSample?: boolean) => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    try {
-      const result = await buildGraphFromYaml(yaml);
-      if (result && typeof result === "object" && "nodes" in result) {
-        const graph = result as Graph;
-        setState({ graph, yaml, loading: false, error: null });
-        // Persist workspace (unless it's the sample - user hasn't modified it yet)
-        if (!isSample) {
-          saveWorkspace(yaml);
-        }
-      } else {
-        setState({
-          graph: null,
-          yaml: null,
-          loading: false,
-          error: "Unexpected response from WASM",
-        });
-      }
-    } catch (err) {
-      setState({
-        graph: null,
-        yaml: null,
-        loading: false,
-        error: err instanceof Error ? err.message : "Unknown error",
-      });
+  const activeTheme = model.theme.active;
+  const activeThemeLabel = getThemeLabel(activeTheme);
+  const hasCustomTheme = model.theme.custom_colors != null;
+  const displayTimeZone = model.display_time_zone ?? browserTimeZone();
+  const displayTimeZoneIsCustom = model.display_time_zone != null;
+
+  const [themeColors, setThemeColors] = useState<ColorMap>(readCurrentColors);
+
+  // Apply ichor's theme state to the DOM whenever it changes.
+  useEffect(() => {
+    if (activeTheme === "custom" && model.theme.custom_colors) {
+      injectCustomStyle(model.theme.custom_colors);
+      applyThemeToDom("custom");
+    } else {
+      removeCustomStyle();
+      applyThemeToDom(activeTheme === "custom" ? "banana-crisis" : activeTheme);
     }
+    const timer = setTimeout(() => {
+      setThemeColors(readCurrentColors());
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [activeTheme, model.theme.custom_colors]);
+
+  // Register effect handlers once, then hydrate from storage / legacy keys / sample.
+  useEffect(() => {
+    setEffectHandlers({
+      loadSample: () => {
+        fetch(SAMPLE_URL)
+          .then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.text();
+          })
+          .then((yaml) => {
+            dispatch({ type: "load_yaml", yaml, is_sample: true });
+          })
+          .catch((err) => {
+            dispatch({
+              type: "load_sample_failed",
+              message: err instanceof Error ? err.message : "Unknown error",
+            });
+          });
+      },
+      openFileDialog: () => {
+        void (async () => {
+          const text = await autoSaveRef.current.openFile();
+          if (text) {
+            dispatch({ type: "load_yaml", yaml: text, is_sample: false });
+            return;
+          }
+
+          // Fallback: legacy file input (no auto-save handle tracking).
+          await autoSaveRef.current.clearHandle();
+          dispatch({ type: "file_handle_cleared" });
+
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = ".yaml,.yml";
+          input.onchange = async (e: Event) => {
+            const file = (e.target as HTMLInputElement).files?.[0];
+            if (!file) return;
+            const fallbackText = await file.text();
+            dispatch({
+              type: "load_yaml",
+              yaml: fallbackText,
+              file_name: file.name,
+              is_sample: false,
+            });
+          };
+          input.click();
+        })();
+      },
+      saveFileDialog: (yaml: string) => {
+        void autoSaveRef.current.saveAs(yaml).catch((err) => {
+          dispatch({
+            type: "file_save_failed",
+            message: err instanceof Error ? err.message : "Failed to save file",
+          });
+        });
+      },
+      writeFile: (yaml: string) => {
+        autoSaveRef.current.scheduleSave(yaml);
+      },
+      clearFileHandle: () => {
+        void autoSaveRef.current.clearHandle();
+      },
+    });
+
+    hydrateStartup();
+
+    const timer = setInterval(() => {
+      dispatch({ type: "set_now", epoch_ms: Date.now() });
+    }, 60_000);
+    return () => clearInterval(timer);
   }, []);
 
-  // Restore saved workspace on mount (or fall back to sample on first visit).
-  // WASM is guaranteed initialized by the time React mounts, so we can call
-  // buildGraphFromYaml directly without a ref indirection.
+  // Keep ichor's file_name synced when FS Access API acquires a handle.
   useEffect(() => {
-    const load = async () => {
-      const saved = loadSavedWorkspace();
-      if (saved) {
-        await loadYaml(saved);
-      } else {
-        try {
-          const yaml = await fetch(SAMPLE_URL).then((res) => res.text());
-          await loadYaml(yaml, true);
-        } catch (err) {
-          setState({
-            graph: null,
-            yaml: null,
-            loading: false,
-            error: `Failed to load sample: ${
-              err instanceof Error ? err.message : "Unknown error"
-            }`,
-          });
-        }
-      }
-    };
-    load();
-  }, [loadYaml]);
+    if (autoSave.fileName && autoSave.fileName !== model.file_name) {
+      dispatch({
+        type: "file_handle_associated",
+        file_name: autoSave.fileName,
+      });
+    }
+  }, [autoSave.fileName, model.file_name]);
 
-  // Auto-save timer for debouncing frequent writes.
-  const autoSaveTimer = useRef<number | null>(null);
-  const autoSave = useAutoSave();
-
-  // Keep <meta name="theme-color"> synced to the active theme so the installed
-  // app's title bar / taskbar swatch follows theme switches at runtime.
+  // Keep <meta name="theme-color"> synced to the active theme.
   useEffect(() => {
-    const bg = theme.currentColors["--bg-secondary"];
+    const bg = themeColors["--bg-secondary"];
     if (!bg) return;
     let meta = document.querySelector<HTMLMetaElement>(
       'meta[name="theme-color"]',
@@ -159,112 +182,48 @@ function App() {
       document.head.appendChild(meta);
     }
     meta.content = bg;
-  }, [theme.currentColors]);
+  }, [themeColors]);
 
-  // Debounced save to localStorage (always active as a safety net)
-  useEffect(() => {
-    if (autoSaveTimer.current) {
-      clearTimeout(autoSaveTimer.current);
-    }
-    autoSaveTimer.current = setTimeout(() => {
-      if (state.yaml) {
-        saveWorkspace(state.yaml);
-      }
-    }, 1000) as unknown as number;
-    return () => {
-      if (autoSaveTimer.current) {
-        clearTimeout(autoSaveTimer.current);
-      }
-    };
-  }, [state.yaml]);
+  // Derived color map for inline-styled components.
+  const c = themeColors;
 
-  // Handle node selection from navigation panel (select + center)
+  // Selection from navigation panel (select + center)
   const handleNavNodeSelect = useCallback((nodeId: number) => {
-    setSelectedNodeId(nodeId);
+    dispatch({ type: "select_node", id: nodeId });
     setCenterTargetNodeId(nodeId);
   }, []);
 
-  // Handle node selection from graph view
+  // Selection from graph view
   const handleGraphNodeSelect = useCallback((nodeId: number | null) => {
-    setSelectedNodeId(nodeId);
+    dispatch({ type: "select_node", id: nodeId ?? undefined });
   }, []);
 
   const handleNodeToggle = useCallback((nodeId: number, collapsed: boolean) => {
-    setState((s) => {
-      if (!s.graph) return s;
-      const nodes = s.graph.nodes.map((n: GraphNode) =>
-        n.id === nodeId ? { ...n, collapsed } : n,
-      );
-      return { ...s, graph: { ...s.graph, nodes } };
-    });
+    dispatch({ type: "toggle_collapse", id: nodeId, collapsed });
   }, []);
 
-  const handleFileOpen = async () => {
+  const handleNavFilterChange = useCallback((filter: NavFilter) => {
+    dispatch({ type: "set_nav_filter", filter });
+  }, []);
+
+  const handleFileOpen = () => {
     setMenuOpen(false);
-
-    // Try FS Access API first - tracks handle for auto-save
-    const text = await autoSave.openFile();
-    if (text) {
-      await loadYaml(text);
-      return;
-    }
-
-    // Fallback: legacy file input (no auto-save tracking). Clear any
-    // existing handle so we don't accidentally write to a stale file.
-    await autoSave.clearHandle();
-
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".yaml,.yml";
-    input.onchange = async (e: Event) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-      const fallbackText = await file.text();
-      await loadYaml(fallbackText);
-    };
-    input.click();
+    dispatch({ type: "request_open_file" });
   };
 
-  const handleFileNew = async () => {
+  const handleFileNew = () => {
     setMenuOpen(false);
-    // Clear saved workspace on "New"
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* noop */
-    }
-    await autoSave.clearHandle();
-    setState({
-      graph: {
-        nodes: [],
-        adjacency: {},
-        reverse_adjacency: {},
-        root_ids: [],
-      },
-      yaml: "nodes: []",
-      loading: false,
-      error: null,
-    });
+    dispatch({ type: "new_workspace" });
   };
 
-  const handleLoadSample = async () => {
+  const handleLoadSample = () => {
     setMenuOpen(false);
-    try {
-      const res = await fetch(SAMPLE_URL);
-      const yaml = await res.text();
-      // Save sample as workspace so it persists on return visit
-      saveWorkspace(yaml);
-      await loadYaml(yaml);
-    } catch (err) {
-      setState({
-        graph: null,
-        yaml: null,
-        loading: false,
-        error: `Failed to load sample: ${
-          err instanceof Error ? err.message : "Unknown error"
-        }`,
-      });
-    }
+    dispatch({ type: "request_load_sample" });
+  };
+
+  const handleFileSaveAs = () => {
+    setMenuOpen(false);
+    dispatch({ type: "request_save_as" });
   };
 
   const handleDismissHelp = () => {
@@ -277,123 +236,67 @@ function App() {
 
   const handleNodeAdd = useCallback((parentId: number = -1) => {
     setIsCreating(true);
-    setAddParentId(parentId);
-    // Use a placeholder node - the actual ID is assigned by WASM on save
+    setAddParentId(parentId === -1 ? undefined : parentId);
     setEditingNodeId(0);
   }, []);
 
-  // Common save-and-update logic for both create and edit paths
-  const saveGraphAndUpdate = useCallback(
-    async (newGraph: Graph) => {
-      try {
-        const yaml = await saveGraphToYaml(newGraph);
-        saveWorkspace(yaml);
-        // Schedule debounced file write to disk
-        autoSave.scheduleSave(yaml);
-        setState((s) => ({ ...s, graph: newGraph, yaml }));
-      } catch (err) {
-        setState((s) => ({
-          ...s,
-          error: err instanceof Error ? err.message : "Failed to save graph",
-        }));
+  const handleNodeSave = useCallback(
+    (updated: GraphNode) => {
+      const nodeInput = {
+        name: updated.name,
+        details: updated.details,
+        deadline: updated.deadline,
+        important: updated.important,
+        done: updated.done,
+        subtask_ids: updated.subtask_ids,
+      };
+      if (isCreating) {
+        dispatch({
+          type: "add_node",
+          parent_id: addParentId,
+          node: nodeInput,
+        });
+      } else {
+        dispatch({ type: "update_node", id: updated.id, node: nodeInput });
       }
       setEditingNodeId(null);
       setIsCreating(false);
-      setAddParentId(-1);
+      setAddParentId(undefined);
     },
-    [autoSave],
-  );
-
-  const handleNodeSave = useCallback(
-    async (updated: GraphNode) => {
-      if (!state.graph) return;
-
-      let newGraph: Graph;
-
-      if (isCreating) {
-        // Create mode - call addNode via WASM
-        const result = (await addNode(
-          state.graph,
-          addParentId,
-          updated.name,
-          updated.details ?? "",
-          updated.deadline ?? "",
-          updated.important ?? false,
-          updated.done ?? false,
-          updated.subtask_ids ?? [],
-        )) as { graph: Graph; new_id: number };
-        newGraph = result.graph;
-      } else {
-        // Edit mode - mutate existing node in place
-        newGraph = {
-          ...state.graph,
-          nodes: state.graph.nodes.map((n: GraphNode) =>
-            n.id === updated.id ? updated : n,
-          ),
-        };
-      }
-
-      await saveGraphAndUpdate(newGraph);
-    },
-    [isCreating, state.graph, addParentId, saveGraphAndUpdate],
+    [isCreating, addParentId],
   );
 
   const handleNodeCancelEdit = useCallback(() => {
     setEditingNodeId(null);
     setIsCreating(false);
-    setAddParentId(-1);
+    setAddParentId(undefined);
   }, []);
 
   const handleNodeDeleteRequest = useCallback((nodeId: number) => {
     setDeletingNodeId(nodeId);
   }, []);
 
-  const handleNodeDeleteConfirm = useCallback(async () => {
-    if (!state.graph || deletingNodeId === null) return;
-    try {
-      const newGraph = (await deleteNode(state.graph, deletingNodeId)) as Graph;
-      const yaml = await saveGraphToYaml(newGraph);
-      saveWorkspace(yaml);
-      // Schedule debounced file write to disk
-      autoSave.scheduleSave(yaml);
-      setState((s) => ({ ...s, graph: newGraph, yaml }));
-    } catch (err) {
-      setState((s) => ({
-        ...s,
-        error: err instanceof Error ? err.message : "Failed to delete node",
-      }));
+  const handleNodeDeleteConfirm = useCallback(() => {
+    if (deletingNodeId !== null) {
+      dispatch({ type: "delete_node", id: deletingNodeId });
     }
     setDeletingNodeId(null);
-  }, [state.graph, deletingNodeId, autoSave]);
+  }, [deletingNodeId]);
 
   const handleNodeDeleteCancel = useCallback(() => {
     setDeletingNodeId(null);
   }, []);
 
-  const handleFileSaveAs = async () => {
-    setMenuOpen(false);
-    if (!state.graph) return;
-    try {
-      const yaml = await saveGraphToYaml(state.graph);
-      // Also persist to localStorage
-      saveWorkspace(yaml);
-      setState((s) => ({ ...s, yaml }));
-      // Hook handles picker, write, IndexedDB persistence, and handle association
-      await autoSave.saveAs(yaml);
-    } catch (err) {
-      setState((s) => ({
-        ...s,
-        error: err instanceof Error ? err.message : "Failed to serialize graph",
-      }));
-    }
-  };
-
   // -----------------------------------------------------------------------
   // Render
   // -----------------------------------------------------------------------
 
-  /* Shorthand for theme colors */
-  const c = theme.currentColors;
+  const state = {
+    graph: model.graph,
+    loading: model.loading,
+    error: model.error ?? null,
+  };
+  const selectedNodeId = model.selected_node_id ?? null;
 
   /* MenuItem style - uses theme colors */
   const menuItemStyle: React.CSSProperties = {
@@ -622,7 +525,7 @@ function App() {
                   >
                     🎨
                   </span>
-                  {theme.activeThemeLabel}
+                  {activeThemeLabel}
                 </button>
               </div>
               <div style={{ padding: "8px 0" }}>
@@ -1020,11 +923,30 @@ function App() {
                 >
                   Open Your File
                 </button>
+                {state.graph.nodes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => dispatch({ type: "dismiss_error" })}
+                    style={{
+                      padding: "10px 20px",
+                      fontSize: 14,
+                      fontWeight: 500,
+                      background: "transparent",
+                      color: c["--text-secondary"],
+                      border: `1px solid ${c["--border-color"]}`,
+                      borderRadius: 6,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Dismiss
+                  </button>
+                )}
               </div>
             </div>
           ) : state.graph ? (
             <GraphRenderer
               graph={state.graph}
+              layout={layout}
               onNodeToggle={handleNodeToggle}
               onNodeEdit={handleNodeEdit}
               onDeleteNode={handleNodeDeleteRequest}
@@ -1032,7 +954,7 @@ function App() {
               selectedNodeId={selectedNodeId}
               onNodeSelect={handleGraphNodeSelect}
               centerTargetNodeId={centerTargetNodeId}
-              displayTimeZone={displayTz.timeZone}
+              displayTimeZone={displayTimeZone}
             />
           ) : (
             // Briefly shown during initial load before sample/workspace restores
@@ -1097,6 +1019,9 @@ function App() {
         {state.graph && (
           <NavigationPanel
             graph={state.graph}
+            navEntries={nav}
+            navFilter={model.nav_filter}
+            onNavFilterChange={handleNavFilterChange}
             selectedNodeId={selectedNodeId}
             onNodeSelect={handleNavNodeSelect}
             isOpen={navOpen}
@@ -1201,9 +1126,14 @@ function App() {
           onSave={handleNodeSave}
           onCancel={handleNodeCancelEdit}
           isCreate={isCreating}
-          displayTimeZone={displayTz.timeZone}
-          displayTimeZoneIsCustom={displayTz.isCustom}
-          onDisplayTimeZoneChange={displayTz.setTimeZone}
+          displayTimeZone={displayTimeZone}
+          displayTimeZoneIsCustom={displayTimeZoneIsCustom}
+          onDisplayTimeZoneChange={(tz) =>
+            dispatch({
+              type: "set_display_time_zone",
+              time_zone: tz ?? undefined,
+            })
+          }
         />
       )}
 
@@ -1231,10 +1161,12 @@ function App() {
       <ThemeModal
         isOpen={showThemeModal}
         onClose={() => setShowThemeModal(false)}
-        onSaveCustom={theme.saveCustom}
-        onSwitchTheme={theme.switchTheme}
-        activeTheme={theme.activeTheme}
-        hasCustom={theme.hasCustom}
+        onSaveCustom={(colors) =>
+          dispatch({ type: "save_custom_theme", colors })
+        }
+        onSwitchTheme={(id) => dispatch({ type: "switch_theme", id })}
+        activeTheme={activeTheme}
+        hasCustom={hasCustomTheme}
         readCurrentColors={readCurrentColors}
       />
 

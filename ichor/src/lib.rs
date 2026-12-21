@@ -1,13 +1,22 @@
-//! Ichor: The Rust brain for the Task Graph engine.
+//! Ichor: Pure Rust core for Taskman.
 //!
-//! Provides YAML parsing, graph construction, and WASM bindings.
+//! Shared by both the native GPUI desktop frontend (direct [`update`] calls)
+//! and the web/PWA frontend ([`wasm::handle`] over JSON).
 
+pub mod effect;
+pub mod event;
 pub mod graph;
+pub mod layout;
+pub mod model;
+pub mod nav;
+pub mod update;
+pub mod wasm;
 pub mod yaml;
 
-// Re-export graph module's public WASM API
-pub use graph::add_node;
-pub use graph::build_graph_from_yaml;
-pub use graph::delete_node;
-
-pub use graph::graph_to_yaml;
+pub use effect::Effect;
+pub use event::Event;
+pub use model::{
+    ActiveTheme, ColorMap, DeadlineStatus, Graph, GraphNode, MODEL_VERSION, Model, NavFilter,
+    NodeInput, ThemeState,
+};
+pub use update::update;

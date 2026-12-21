@@ -1,0 +1,10 @@
+[package]
+name = "native"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ichor = { path = "../ichor" }
+serde_json = { workspace = true }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }

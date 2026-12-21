@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { Graph, GraphNode } from "../types/graph.ts";
+import { useEffect, useRef } from "react";
+import type { Graph, NavEntry, NavFilter } from "../types/graph.ts";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-
-// Days before deadline to flag as "near" (overdue = 0, near = 0..14)
-const NEAR_DEADLINE_DAYS = 14;
 
 // Indentation per tree depth level
 const DEPTH_INDENT = 16;
@@ -20,73 +17,13 @@ const BASE_PADDING = 12;
 
 interface NavigationPanelProps {
   graph: Graph;
+  navEntries: NavEntry[];
+  navFilter: NavFilter;
+  onNavFilterChange: (filter: NavFilter) => void;
   selectedNodeId: number | null;
   onNodeSelect: (nodeId: number) => void;
   isOpen: boolean;
   colors: Record<string, string>;
-}
-
-type DeadlineStatus = "overdue" | "near" | "ok";
-
-interface TreeNode {
-  node: GraphNode;
-  depth: number;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function getDeadlineStatus(deadlineIso: string | undefined): DeadlineStatus {
-  if (!deadlineIso) return "ok";
-  try {
-    const deadline = new Date(deadlineIso).getTime();
-    const now = Date.now();
-    const diffMs = deadline - now;
-    const diffDays = diffMs / (1000 * 60 * 60 * 24);
-
-    if (diffDays < 0) return "overdue";
-    if (diffDays <= NEAR_DEADLINE_DAYS) return "near";
-    return "ok";
-  } catch {
-    return "ok";
-  }
-}
-
-// Build a deterministic DFS traversal order from roots.
-// Each entry carries the node and its tree depth.
-function buildTreeOrder(graph: Graph): TreeNode[] {
-  const result: TreeNode[] = [];
-  const visited = new Set<number>();
-
-  const visit = (nodeId: number, depth: number) => {
-    if (visited.has(nodeId)) return;
-    visited.add(nodeId);
-
-    const node = graph.nodes.find((n) => n.id === nodeId);
-    if (!node) return;
-
-    result.push({ node, depth });
-
-    const children = graph.adjacency[nodeId] ?? [];
-    for (const childId of children) {
-      visit(childId, depth + 1);
-    }
-  };
-
-  for (const rootId of graph.root_ids) {
-    visit(rootId, 0);
-  }
-
-  // Ensure we capture nodes that weren't reached from roots (orphaned nodes)
-  for (const node of graph.nodes) {
-    if (!visited.has(node.id)) {
-      result.push({ node, depth: 0 });
-      visited.add(node.id);
-    }
-  }
-
-  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -95,6 +32,9 @@ function buildTreeOrder(graph: Graph): TreeNode[] {
 
 export default function NavigationPanel({
   graph,
+  navEntries,
+  navFilter,
+  onNavFilterChange,
   selectedNodeId,
   onNodeSelect,
   isOpen,
@@ -112,36 +52,19 @@ export default function NavigationPanel({
     }
   }, [selectedNodeId]);
 
-  // Filter state
-  const [searchText, setSearchText] = useState("");
-  const [filterImportant, setFilterImportant] = useState(false);
-  const [filterDeadline, setFilterDeadline] = useState(false);
-  const [filterDone, setFilterDone] = useState(false);
+  const searchText = navFilter.search;
+  const filterImportant = navFilter.important;
+  const filterDeadline = navFilter.deadline;
+  const filterDone = navFilter.done;
 
-  // Cached DFS tree order
-  const treeOrder = useMemo(() => buildTreeOrder(graph), [graph]);
-
-  // Filtered list (search + toggles)
-  const filtered = useMemo(() => {
-    const lowerSearch = searchText.toLowerCase();
-
-    return treeOrder.filter(({ node }) => {
-      if (lowerSearch && !node.name.toLowerCase().includes(lowerSearch)) {
-        return false;
-      }
-      if (filterImportant && !node.important) {
-        return false;
-      }
-      if (filterDeadline) {
-        const status = getDeadlineStatus(node.deadline);
-        if (status === "ok") return false;
-      }
-      if (filterDone && node.done) {
-        return false;
-      }
-      return true;
-    });
-  }, [treeOrder, searchText, filterImportant, filterDeadline, filterDone]);
+  const setSearchText = (search: string) =>
+    onNavFilterChange({ ...navFilter, search });
+  const setFilterImportant = (important: boolean) =>
+    onNavFilterChange({ ...navFilter, important });
+  const setFilterDeadline = (deadline: boolean) =>
+    onNavFilterChange({ ...navFilter, deadline });
+  const setFilterDone = (done: boolean) =>
+    onNavFilterChange({ ...navFilter, done });
 
   const c = colors;
 
@@ -265,21 +188,21 @@ export default function NavigationPanel({
         <div style={{ display: "flex", gap: 4 }}>
           <ToggleBtn
             active={filterImportant}
-            onClick={() => setFilterImportant((v) => !v)}
+            onClick={() => setFilterImportant(!filterImportant)}
             label="!"
             title="Filter important tasks"
             colors={c}
           />
           <ToggleBtn
             active={filterDeadline}
-            onClick={() => setFilterDeadline((v) => !v)}
+            onClick={() => setFilterDeadline(!filterDeadline)}
             label="⏱"
             title="Filter near-deadline / overdue tasks"
             colors={c}
           />
           <ToggleBtn
             active={filterDone}
-            onClick={() => setFilterDone((v) => !v)}
+            onClick={() => setFilterDone(!filterDone)}
             label="✓"
             title="Filter completed tasks"
             colors={c}
@@ -297,9 +220,10 @@ export default function NavigationPanel({
           padding: "4px 0",
         }}
       >
-        {filtered.map(({ node, depth }) => {
+        {navEntries.map(({ id, depth, deadline_status: deadlineStatus }) => {
+          const node = graph.nodes.find((n) => n.id === id);
+          if (!node) return null;
           const isSelected = selectedNodeId === node.id;
-          const deadlineStatus = getDeadlineStatus(node.deadline);
           const paddingLeft = BASE_PADDING + depth * DEPTH_INDENT;
 
           return (
@@ -363,10 +287,7 @@ export default function NavigationPanel({
                     borderRadius: "50%",
                     marginRight: 4,
                     flexShrink: 0,
-                    background:
-                      deadlineStatus === "overdue"
-                        ? c["--semantic-overdue"]
-                        : c["--semantic-overdue"],
+                    background: c["--semantic-overdue"],
                     opacity: deadlineStatus === "overdue" ? 1 : 0.5,
                   }}
                 />
@@ -422,7 +343,7 @@ export default function NavigationPanel({
             opacity: hasActiveFilters ? 1 : 0.6,
           }}
         >
-          {filtered.length} / {graph.nodes.length} tasks
+          {navEntries.length} / {graph.nodes.length} tasks
         </span>
       </div>
     </aside>

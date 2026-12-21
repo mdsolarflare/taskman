@@ -1,100 +1,166 @@
 /**
- * Graph type definitions for the Task Graph application.
+ * Shared TypeScript mirror of `ichor`'s domain model, event, effect, layout,
+ * and navigation contracts.
  *
- * These types mirror the Rust data structures defined in the Ichor WASM module,
- * providing type safety for the frontend graph rendering and manipulation.
+ * `ichor` (Rust/WASM) is the authoritative owner of state transitions; these
+ * types exist solely to type-check `glue.ts` and the React view layer.
  */
 
+import type { ColorMap, ThemeId } from "../hooks/themeConstants.ts";
+
 // ---------------------------------------------------------------------------
-// Node Types
+// Graph & Node Types
 // ---------------------------------------------------------------------------
 
-/**
- * A node in the task graph with computed fields for rendering.
- *
- * All fields except `id` and `name` are optional. A "leaf" node simply omits
- * `details`, `important`, and `subtask_ids`. The `parent_ids` and `collapsed`
- * fields are computed at graph build time / by the UI.
- */
+/** A node in the task graph (mirrors `ichor::GraphNode`). */
 export interface GraphNode {
-  /** Unique identifier for the node */
   id: number;
-
-  /** Display name of the node (max 128 chars) */
   name: string;
-
-  /** Detailed description (max 1024 chars, optional) */
   details?: string;
-
-  /** ISO 8601 deadline date/time (optional) */
   deadline?: string;
-
-  /** Flag for highlighting important nodes (optional) */
   important?: boolean;
-
-  /** Flag marking the node as completed (optional) */
   done?: boolean;
-
-  /** IDs of child nodes (optional - absent on leaf nodes) */
   subtask_ids?: number[];
-
-  /** IDs of parent nodes, computed at graph build time */
   parent_ids?: number[];
-
-  /** Whether the node is collapsed in the UI (default: true) */
+  /** Collapsed state; defaults to `false` (expanded). */
   collapsed?: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Graph Types
-// ---------------------------------------------------------------------------
+/** Editable node fields accepted by `add_node` and `update_node` events. */
+export interface NodeInput {
+  name: string;
+  details?: string;
+  deadline?: string;
+  important?: boolean;
+  done?: boolean;
+  subtask_ids?: number[];
+}
 
-/**
- * A directed graph of task nodes.
- *
- * Contains all nodes, adjacency lists for traversal, and root node identification.
- */
+/** Directed acyclic graph of task nodes (mirrors `ichor::Graph`). */
 export interface Graph {
-  /** All nodes in the graph, indexed by their id */
   nodes: GraphNode[];
-
-  /** Adjacency list: parent_id -> list of child_ids */
-  adjacency: Record<number, number[]>;
-
-  /** Reverse adjacency: child_id -> list of parent_ids */
-  reverse_adjacency: Record<number, number[]>;
-
-  /** Set of root node ids (nodes with no parents) */
+  adjacency: Record<string, number[]>;
+  reverse_adjacency: Record<string, number[]>;
   root_ids: number[];
 }
 
 // ---------------------------------------------------------------------------
-// YAML Document Types
+// Layout & Navigation Types (derived by ichor)
 // ---------------------------------------------------------------------------
 
-/**
- * Layout algorithm configuration for the graph renderer.
- */
-export interface LayoutConfig {
-  /** Horizontal spacing between parent and child columns (pixels) - static so bezier curves have predictable room */
-  horizontalSpacing: number;
-
-  /** Base vertical gap between siblings (pixels) - actual gap scales with subtree height at each level */
-  verticalSpacing: number;
-
-  /** Maximum width of the graph before forcing vertical layout */
-  maxWidth: number;
-
-  /** Animation duration for node transitions (milliseconds) */
-  animationDuration: number;
+export interface LayoutNode {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
-/**
- * Default layout configuration for the graph renderer.
- */
-export const DEFAULT_LAYOUT: LayoutConfig = {
-  horizontalSpacing: 280,
-  verticalSpacing: 32,
-  maxWidth: 1200,
-  animationDuration: 200,
-};
+export interface LayoutEdge {
+  from: number;
+  to: number;
+}
+
+export interface LayoutBounds {
+  min_x: number;
+  min_y: number;
+  max_x: number;
+  max_y: number;
+  width: number;
+  height: number;
+}
+
+export interface LayoutResult {
+  nodes: Record<string, LayoutNode>;
+  edges: LayoutEdge[];
+  bounds: LayoutBounds;
+}
+
+export type DeadlineStatus = "overdue" | "near" | "ok";
+
+export interface NavFilter {
+  search: string;
+  important: boolean;
+  deadline: boolean;
+  /** When true, hides completed (`done == true`) nodes. */
+  done: boolean;
+}
+
+export interface NavEntry {
+  id: number;
+  depth: number;
+  deadline_status: DeadlineStatus;
+}
+
+// ---------------------------------------------------------------------------
+// Theme & Model State (mirrors ichor::Model)
+// ---------------------------------------------------------------------------
+
+export type ActiveTheme = ThemeId | "custom";
+
+export interface ThemeState {
+  active: ActiveTheme;
+  custom_colors?: ColorMap;
+}
+
+export interface Model {
+  version: number;
+  graph: Graph;
+  file_name?: string;
+  dirty: boolean;
+  loading: boolean;
+  selected_node_id?: number;
+  nav_filter: NavFilter;
+  theme: ThemeState;
+  display_time_zone?: string;
+  now_epoch_ms?: number;
+  error?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Event & Effect Contracts (mirrors ichor::Event / ichor::Effect)
+// ---------------------------------------------------------------------------
+
+export type AppEvent =
+  | { type: "hydrate"; json: string }
+  | { type: "hydrate_empty" }
+  | {
+      type: "load_yaml";
+      yaml: string;
+      file_name?: string;
+      is_sample?: boolean;
+    }
+  | { type: "load_sample_failed"; message: string }
+  | { type: "new_workspace" }
+  | { type: "request_load_sample" }
+  | { type: "request_open_file" }
+  | { type: "request_save_as" }
+  | { type: "file_handle_associated"; file_name: string }
+  | { type: "file_handle_cleared" }
+  | { type: "file_save_failed"; message: string }
+  | { type: "add_node"; parent_id?: number; node: NodeInput }
+  | { type: "update_node"; id: number; node: NodeInput }
+  | { type: "delete_node"; id: number }
+  | { type: "toggle_collapse"; id: number; collapsed: boolean }
+  | { type: "select_node"; id?: number }
+  | { type: "set_nav_filter"; filter: NavFilter }
+  | { type: "switch_theme"; id: ActiveTheme }
+  | { type: "save_custom_theme"; colors: ColorMap }
+  | { type: "set_display_time_zone"; time_zone?: string }
+  | { type: "set_now"; epoch_ms: number }
+  | { type: "dismiss_error" };
+
+export type AppEffect =
+  | { type: "persist"; json: string }
+  | { type: "load_sample" }
+  | { type: "open_file_dialog" }
+  | { type: "save_file_dialog"; yaml: string }
+  | { type: "write_file"; yaml: string }
+  | { type: "clear_file_handle" };
+
+export interface HandleResponse {
+  model: Model;
+  effects: AppEffect[];
+  layout: LayoutResult;
+  nav: NavEntry[];
+}
