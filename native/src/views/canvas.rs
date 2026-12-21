@@ -97,9 +97,16 @@ pub fn render(
                 .cursor_pointer()
                 .overflow_hidden()
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.dispatch(Event::SelectNode { id: Some(node_id) }, cx);
                     if event.click_count() >= 2 {
+                        this.dispatch(Event::SelectNode { id: Some(node_id) }, cx);
                         this.open_edit_editor(&node_for_edit, cx);
+                    } else {
+                        let next = if this.model.selected_node_id == Some(node_id) {
+                            None
+                        } else {
+                            Some(node_id)
+                        };
+                        this.dispatch(Event::SelectNode { id: next }, cx);
                     }
                 }))
                 .child(

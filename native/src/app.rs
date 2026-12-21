@@ -410,6 +410,7 @@ impl Render for TaskmanApp {
                         this.child(nav_panel::render(self, &nav, &palette, vp_tuple, cx))
                     }),
             )
+            .children(top_bar::render_menu_overlay(self, &palette, cx))
             .children(node_editor::render_overlays(self, &palette, cx))
     }
 }

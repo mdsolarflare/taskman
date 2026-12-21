@@ -21,7 +21,6 @@ pub fn render(app: &TaskmanApp, p: &Palette, cx: &mut Context<TaskmanApp>) -> im
     let error_msg = app.model.error.clone();
     let menu_open = app.menu_open;
     let nav_open = app.nav_open;
-    let active_theme_label = theme_label(app.model.theme.active);
 
     div()
         .relative()
@@ -111,7 +110,32 @@ pub fn render(app: &TaskmanApp, p: &Palette, cx: &mut Context<TaskmanApp>) -> im
                 }))
                 .child(if nav_open { "◧" } else { "▤" }),
         )
-        .children(menu_open.then(|| render_menu(p, active_theme_label, cx)))
+}
+
+/// Render the open sandwich menu above the canvas and nav panel with a
+/// transparent click-away backdrop.
+pub fn render_menu_overlay(
+    app: &TaskmanApp,
+    p: &Palette,
+    cx: &mut Context<TaskmanApp>,
+) -> Option<AnyElement> {
+    if !app.menu_open {
+        return None;
+    }
+    let active_theme_label = theme_label(app.model.theme.active);
+    Some(
+        div()
+            .id("menu-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu_open = false;
+                cx.notify();
+            }))
+            .child(render_menu(p, active_theme_label, cx))
+            .into_any_element(),
+    )
 }
 
 fn menu_item(
@@ -131,6 +155,7 @@ fn menu_item(
         .cursor_pointer()
         .hover(|s| s.bg(p.bg_primary))
         .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
             this.menu_open = false;
             on_click(this, cx);
         }))
@@ -156,15 +181,20 @@ fn render_menu(
     cx: &mut Context<TaskmanApp>,
 ) -> AnyElement {
     div()
+        .id("menu-dropdown")
         .absolute()
         .top(px(46.0))
         .left(px(12.0))
         .w(px(210.0))
+        .occlude()
         .bg(p.bg_secondary)
         .border_1()
         .border_color(p.border_color)
         .rounded(px(8.0))
         .overflow_hidden()
+        .on_click(cx.listener(|_, _, _, cx| {
+            cx.stop_propagation();
+        }))
         .child(
             div()
                 .py(px(4.0))

@@ -146,10 +146,36 @@ fn render_editor_modal(
         }))
         .child(
             div()
-                .text_base()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(p.text_primary)
-                .child(title),
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(p.text_primary)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .id("editor-close")
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .text_sm()
+                        .text_color(p.text_secondary)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.bg_primary).text_color(p.text_primary))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.editor = None;
+                            cx.notify();
+                        }))
+                        .child("×"),
+                ),
         )
         .child(text_field(
             "field-name",
