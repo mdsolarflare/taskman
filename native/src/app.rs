@@ -50,6 +50,7 @@ pub struct TaskmanApp {
     pub menu_open: bool,
     pub theme_modal_open: bool,
     pub about_open: bool,
+    pub confirm_load_sample: bool,
     pub editor: Option<NodeEditorState>,
     pub deleting_node_id: Option<i64>,
     pub focus_handle: FocusHandle,
@@ -70,6 +71,7 @@ impl TaskmanApp {
             menu_open: false,
             theme_modal_open: false,
             about_open: false,
+            confirm_load_sample: false,
             editor: None,
             deleting_node_id: None,
             focus_handle: cx.focus_handle(),
@@ -92,6 +94,17 @@ impl TaskmanApp {
         app
     }
 
+    /// Prompt before disconnecting a linked file; otherwise load the sample immediately.
+    pub fn request_load_sample(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        if self.active_path.is_some() || self.model.file_name.is_some() {
+            self.confirm_load_sample = true;
+            cx.notify();
+        } else {
+            self.dispatch(Event::RequestLoadSample, cx);
+        }
+    }
+
     /// Single mutation path: forwards `event` to `ichor::update()`, executes returned
     /// `Effect`s, and requests a redraw.
     pub fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -111,8 +124,7 @@ impl TaskmanApp {
                 }
             }
             Effect::LoadSample => {
-                self.active_path = None;
-                self.last_save_error = None;
+                // `ClearFileHandle` is emitted by `ichor::update` only after `LoadYaml` succeeds.
                 self.dispatch(
                     Event::LoadYaml {
                         yaml: SAMPLE_YAML.to_string(),
@@ -121,7 +133,6 @@ impl TaskmanApp {
                     },
                     cx,
                 );
-                self.has_centered = false;
             }
             Effect::OpenFileDialog => {
                 let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -351,6 +362,7 @@ impl TaskmanApp {
             self.menu_open = false;
             self.theme_modal_open = false;
             self.about_open = false;
+            self.confirm_load_sample = false;
             self.deleting_node_id = None;
             cx.notify();
             return;

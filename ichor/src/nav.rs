@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn builds_and_filters_nav_tree() {
         let now = parse_iso_epoch_ms("2026-05-10T00:00:00Z").unwrap();
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             GraphNode {
                 id: 1,
                 name: "Root".into(),
@@ -290,7 +290,8 @@ mod tests {
                 done: Some(true),
                 ..Default::default()
             },
-        ]);
+        ])
+        .unwrap();
 
         let all = build_nav_tree(&graph, &NavFilter::default(), Some(now));
         assert_eq!(

@@ -54,6 +54,11 @@ interface FsWindow {
 export type SaveStatus =
   "idle" | "saving" | "error" | "disabled" | "unsupported";
 
+export type OpenFileResult =
+  | { status: "opened"; text: string; fileName: string }
+  | { status: "cancelled" }
+  | { status: "unavailable" };
+
 export interface UseAutoSaveReturn {
   /** Display name of the tracked file, or null */
   fileName: string | null;
@@ -67,8 +72,8 @@ export interface UseAutoSaveReturn {
   tooltip: string;
   /** Trigger Save As dialog and persist the handle */
   saveAs: (yaml: string) => Promise<void>;
-  /** Open file via showOpenFilePicker and persist the handle (returns file text) */
-  openFile: () => Promise<string | null>;
+  /** Open file via showOpenFilePicker and persist the handle */
+  openFile: () => Promise<OpenFileResult>;
   /** Trigger debounced file write with current YAML (called after CRUD completes) */
   scheduleSave: (yaml: string) => void;
   /** Clear the persisted file association (e.g., on "New") */
@@ -321,6 +326,18 @@ export function useAutoSave(): UseAutoSaveReturn {
 
   const debounceTimer = useRef<number | null>(null);
   const pendingYamlRef = useRef<string | null>(null);
+  const autoSaveEnabledRef = useRef(autoSaveEnabled);
+  useEffect(() => {
+    autoSaveEnabledRef.current = autoSaveEnabled;
+  }, [autoSaveEnabled]);
+
+  const cancelPendingSave = useCallback(() => {
+    if (debounceTimer.current !== null) {
+      clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
+    }
+    pendingYamlRef.current = null;
+  }, []);
 
   // Derived save status - overrides ("saving" / "error") take precedence,
   // otherwise fall back to the computed base value.
@@ -393,7 +410,12 @@ export function useAutoSave(): UseAutoSaveReturn {
 
       debounceTimer.current = setTimeout(async () => {
         debounceTimer.current = null;
+        if (!autoSaveEnabledRef.current || !handleRef.current) {
+          pendingYamlRef.current = null;
+          return;
+        }
         const content = pendingYamlRef.current;
+        pendingYamlRef.current = null;
         if (content) {
           if (AUTO_SAVE_DEBUG) console.log("[autoSave] debounced write firing");
           await writeToFile(content);
@@ -539,11 +561,9 @@ export function useAutoSave(): UseAutoSaveReturn {
 
   useEffect(() => {
     return () => {
-      if (debounceTimer.current !== null) {
-        clearTimeout(debounceTimer.current);
-      }
+      cancelPendingSave();
     };
-  }, []);
+  }, [cancelPendingSave]);
 
   // ---------------------------------------------------------------------------
   // Save As - triggers file picker, persists handle, writes initial content
@@ -599,18 +619,18 @@ export function useAutoSave(): UseAutoSaveReturn {
 
   // ---------------------------------------------------------------------------
   // Open File - uses showOpenFilePicker to get a handle, reads file content,
-  // and persists the handle for auto-save tracking. Returns the file text.
+  // and persists the handle for auto-save tracking.
   // ---------------------------------------------------------------------------
 
-  const openFile = useCallback(async (): Promise<string | null> => {
+  const openFile = useCallback(async (): Promise<OpenFileResult> => {
     const win = window as unknown as FsWindow;
     const hasOpenPicker = typeof win.showOpenFilePicker === "function";
 
     if (!hasOpenPicker) {
       console.warn(
-        "[autoSave] showOpenFilePicker unavailable - returning null",
+        "[autoSave] showOpenFilePicker unavailable - returning unavailable",
       );
-      return null;
+      return { status: "unavailable" };
     }
 
     try {
@@ -624,7 +644,7 @@ export function useAutoSave(): UseAutoSaveReturn {
         multiple: false,
       });
 
-      if (!handles.length) return null;
+      if (!handles.length) return { status: "cancelled" };
 
       const handle = handles[0];
 
@@ -640,24 +660,26 @@ export function useAutoSave(): UseAutoSaveReturn {
       setFileName(handle.name);
       setStatusOverride(null);
 
-      return text;
+      return { status: "opened", text, fileName: handle.name };
     } catch (err) {
       // User cancelled - silently ignore
-      if (err instanceof Error && err.name === "AbortError") return null;
+      if (err instanceof Error && err.name === "AbortError") {
+        return { status: "cancelled" };
+      }
       console.error("[autoSave] Open File failed:", err);
       throw err;
     }
   }, []);
 
   // ---------------------------------------------------------------------------
-  // Clear handle (used by "New" file)
+  // Clear handle (used by "New" and "Load Sample")
   // ---------------------------------------------------------------------------
 
   const clearHandle = useCallback(async () => {
+    cancelPendingSave();
     handleRef.current = null;
     setFileName(null);
     setStatusOverride(null);
-    pendingYamlRef.current = null;
 
     // Clear persisted handle
     try {
@@ -665,7 +687,7 @@ export function useAutoSave(): UseAutoSaveReturn {
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [cancelPendingSave]);
 
   // ---------------------------------------------------------------------------
   // Toggle auto-save
@@ -674,11 +696,15 @@ export function useAutoSave(): UseAutoSaveReturn {
   const toggleAutoSave = useCallback(
     (enabled?: boolean) => {
       const next = enabled !== undefined ? enabled : !autoSaveEnabled;
+      autoSaveEnabledRef.current = next;
+      if (!next) {
+        cancelPendingSave();
+      }
       setAutoSaveEnabled(next);
       persistAutoSavePreference(next);
       setStatusOverride(null); // revert to derived
     },
-    [autoSaveEnabled],
+    [autoSaveEnabled, cancelPendingSave],
   );
 
   // ---------------------------------------------------------------------------

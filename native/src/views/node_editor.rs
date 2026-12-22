@@ -33,6 +33,19 @@ pub fn render_overlays(
     if app.about_open {
         overlays.push(render_about_modal(p, cx));
     }
+    if app.confirm_load_sample {
+        let file_label = app
+            .model
+            .file_name
+            .clone()
+            .or_else(|| {
+                app.active_path
+                    .as_deref()
+                    .map(crate::effects::display_file_name)
+            })
+            .unwrap_or_else(|| "the linked file".to_string());
+        overlays.push(render_load_sample_confirm_modal(file_label, p, cx));
+    }
 
     overlays
 }
@@ -543,6 +556,93 @@ fn render_about_modal(p: &Palette, cx: &mut Context<TaskmanApp>) -> AnyElement {
         card,
         |this, cx| {
             this.about_open = false;
+            cx.notify();
+        },
+        cx,
+    )
+}
+
+fn render_load_sample_confirm_modal(
+    file_label: String,
+    p: &Palette,
+    cx: &mut Context<TaskmanApp>,
+) -> AnyElement {
+    let card = div()
+        .id("load-sample-confirm-card")
+        .w(px(400.0))
+        .p(px(20.0))
+        .rounded(px(10.0))
+        .bg(p.bg_secondary)
+        .border_1()
+        .border_color(p.border_color)
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .on_click(cx.listener(|_, _, _, cx| {
+            cx.stop_propagation();
+        }))
+        .child(
+            div()
+                .text_base()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Load sample graph?"),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.text_secondary)
+                .child(format!(
+                    "Loading the sample will replace your current view and disconnect \"{file_label}\" from auto-save. Your file on disk will not be modified."
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .id("load-sample-cancel")
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(p.border_color)
+                        .text_xs()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.confirm_load_sample = false;
+                            cx.notify();
+                        }))
+                        .child("Cancel"),
+                )
+                .child(
+                    div()
+                        .id("load-sample-confirm")
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(p.accent)
+                        .text_color(gpui::white())
+                        .text_xs()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.confirm_load_sample = false;
+                            this.dispatch(Event::RequestLoadSample, cx);
+                        }))
+                        .child("Load Sample"),
+                ),
+        )
+        .into_any_element();
+
+    backdrop(
+        "load-sample-backdrop",
+        p,
+        card,
+        |this, cx| {
+            this.confirm_load_sample = false;
             cx.notify();
         },
         cx,

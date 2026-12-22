@@ -98,38 +98,81 @@ struct Walker<'a> {
     config: &'a LayoutConfig,
     node_map: BTreeMap<i64, &'a GraphNode>,
     rt: BTreeMap<i64, RtState>,
+    tree_children: BTreeMap<i64, Vec<i64>>,
 }
 
 impl<'a> Walker<'a> {
-    fn get_layout_children(&self, node_id: i64, collapsed: bool) -> Vec<&'a GraphNode> {
-        if collapsed {
-            return Vec::new();
+    /// Assign every reachable visible node at most one layout parent using DFS first-visit.
+    ///
+    /// All valid roots are seeded at depth 0 before traversal so malformed graphs cannot
+    /// overwrite a root's depth or claim it beneath another root.
+    fn build_spanning_tree(&mut self, root_ids: &[i64]) {
+        let mut seeded_roots = Vec::new();
+        for &root_id in root_ids {
+            if self.node_map.contains_key(&root_id) && !self.rt.contains_key(&root_id) {
+                self.rt.insert(
+                    root_id,
+                    RtState {
+                        prelim: 0.0,
+                        depth: 0,
+                        min_y: 0.0,
+                        max_y: 0.0,
+                        shift: 0.0,
+                    },
+                );
+                seeded_roots.push(root_id);
+            }
         }
-        let Some(node) = self.node_map.get(&node_id) else {
-            return Vec::new();
-        };
-        let Some(ref subtask_ids) = node.subtask_ids else {
-            return Vec::new();
-        };
-        let parent_depth = self.rt.get(&node_id).map_or(0, |r| r.depth);
-
-        subtask_ids
-            .iter()
-            .filter_map(|id| self.node_map.get(id).copied())
-            .filter(|child| match self.rt.get(&child.id) {
-                None => true,
-                Some(r) => r.depth > parent_depth,
-            })
-            .collect()
+        for root_id in seeded_roots {
+            self.assign_tree_children(root_id, 0);
+        }
     }
 
-    fn first_walk(&mut self, node_id: i64, depth: usize, ancestor_shift: f64) {
+    fn assign_tree_children(&mut self, node_id: i64, depth: usize) {
+        let Some(node) = self.node_map.get(&node_id).copied() else {
+            return;
+        };
+        if node.collapsed {
+            return;
+        }
+        let Some(ref subtask_ids) = node.subtask_ids else {
+            return;
+        };
+
+        let mut owned = Vec::new();
+        for &child_id in subtask_ids {
+            if !self.node_map.contains_key(&child_id) || self.rt.contains_key(&child_id) {
+                continue;
+            }
+            self.rt.insert(
+                child_id,
+                RtState {
+                    prelim: 0.0,
+                    depth: depth + 1,
+                    min_y: 0.0,
+                    max_y: 0.0,
+                    shift: 0.0,
+                },
+            );
+            owned.push(child_id);
+            self.assign_tree_children(child_id, depth + 1);
+        }
+        if !owned.is_empty() {
+            self.tree_children.insert(node_id, owned);
+        }
+    }
+
+    fn first_walk(&mut self, node_id: i64) {
         let Some(node) = self.node_map.get(&node_id).copied() else {
             return;
         };
 
-        let children = self.get_layout_children(node_id, node.collapsed);
-        if children.is_empty() {
+        let child_ids: Vec<i64> = self
+            .tree_children
+            .get(&node_id)
+            .cloned()
+            .unwrap_or_default();
+        if child_ids.is_empty() {
             let h = estimate_node_height(node);
             if let Some(r) = self.rt.get_mut(&node_id) {
                 r.min_y = 0.0;
@@ -138,37 +181,32 @@ impl<'a> Walker<'a> {
             return;
         }
 
-        for child in &children {
-            self.rt.entry(child.id).or_insert(RtState {
-                prelim: 0.0,
-                depth: depth + 1,
-                min_y: 0.0,
-                max_y: 0.0,
-                shift: 0.0,
-            });
-            self.first_walk(child.id, depth + 1, ancestor_shift);
+        for &child_id in &child_ids {
+            self.first_walk(child_id);
         }
 
-        for pair in children.windows(2) {
-            self.ensure_sibling_spacing(pair[0].id, pair[1].id, ancestor_shift);
+        for pair in child_ids.windows(2) {
+            self.ensure_sibling_spacing(pair[0], pair[1]);
         }
 
-        let first = children[0];
-        let last = children[children.len() - 1];
-        let (Some(&first_rt), Some(&last_rt)) = (self.rt.get(&first.id), self.rt.get(&last.id))
-        else {
+        let first_id = child_ids[0];
+        let last_id = child_ids[child_ids.len() - 1];
+        let (Some(&first), Some(&last), Some(&first_rt), Some(&last_rt)) = (
+            self.node_map.get(&first_id),
+            self.node_map.get(&last_id),
+            self.rt.get(&first_id),
+            self.rt.get(&last_id),
+        ) else {
             return;
         };
-        let first_center =
-            ancestor_shift + first_rt.shift + first_rt.prelim + estimate_node_height(first) / 2.0;
-        let last_center =
-            ancestor_shift + last_rt.shift + last_rt.prelim + estimate_node_height(last) / 2.0;
-        let parent_prelim = (first_center + last_center) / 2.0 - ancestor_shift;
+        let first_center = first_rt.shift + first_rt.prelim + estimate_node_height(first) / 2.0;
+        let last_center = last_rt.shift + last_rt.prelim + estimate_node_height(last) / 2.0;
+        let parent_prelim = (first_center + last_center) / 2.0;
 
         let mut subtree_min = 0.0;
         let mut subtree_max = estimate_node_height(node);
-        for child in &children {
-            if let Some(&cr) = self.rt.get(&child.id) {
+        for &child_id in &child_ids {
+            if let Some(&cr) = self.rt.get(&child_id) {
                 subtree_min =
                     f64::min(subtree_min, cr.shift + cr.prelim + cr.min_y - parent_prelim);
                 subtree_max =
@@ -183,15 +221,14 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn ensure_sibling_spacing(&mut self, earlier_id: i64, later_id: i64, ancestor_shift: f64) {
+    fn ensure_sibling_spacing(&mut self, earlier_id: i64, later_id: i64) {
         let (Some(&earlier_rt), Some(&later_rt)) =
             (self.rt.get(&earlier_id), self.rt.get(&later_id))
         else {
             return;
         };
-        let earlier_bottom =
-            ancestor_shift + earlier_rt.shift + earlier_rt.prelim + earlier_rt.max_y;
-        let later_top = ancestor_shift + later_rt.shift + later_rt.prelim + later_rt.min_y;
+        let earlier_bottom = earlier_rt.shift + earlier_rt.prelim + earlier_rt.max_y;
+        let later_top = later_rt.shift + later_rt.prelim + later_rt.min_y;
         let needed = earlier_bottom + self.config.vertical_spacing;
 
         if later_top < needed
@@ -202,10 +239,7 @@ impl<'a> Walker<'a> {
     }
 
     fn apply_shifts(&mut self, node_id: i64, ancestor_accum_shift: f64) {
-        let (Some(r), Some(node)) = (
-            self.rt.get(&node_id).copied(),
-            self.node_map.get(&node_id).copied(),
-        ) else {
+        let Some(r) = self.rt.get(&node_id).copied() else {
             return;
         };
         let acc_shift = ancestor_accum_shift + r.shift;
@@ -213,11 +247,10 @@ impl<'a> Walker<'a> {
             entry.prelim += acc_shift;
         }
         let child_ids: Vec<i64> = self
-            .get_layout_children(node_id, node.collapsed)
-            .into_iter()
-            .filter(|c| self.rt.contains_key(&c.id))
-            .map(|c| c.id)
-            .collect();
+            .tree_children
+            .get(&node_id)
+            .cloned()
+            .unwrap_or_default();
         for child_id in child_ids {
             self.apply_shifts(child_id, acc_shift);
         }
@@ -231,23 +264,16 @@ pub fn compute_layout(graph: &Graph, config: &LayoutConfig) -> LayoutResult {
         config,
         node_map,
         rt: BTreeMap::new(),
+        tree_children: BTreeMap::new(),
     };
 
+    walker.build_spanning_tree(&graph.root_ids);
+
     for (i, &root_id) in graph.root_ids.iter().enumerate() {
-        if !walker.node_map.contains_key(&root_id) {
+        if !walker.rt.contains_key(&root_id) {
             continue;
         }
-        walker.rt.insert(
-            root_id,
-            RtState {
-                prelim: 0.0,
-                depth: 0,
-                min_y: 0.0,
-                max_y: 0.0,
-                shift: 0.0,
-            },
-        );
-        walker.first_walk(root_id, 0, 0.0);
+        walker.first_walk(root_id);
 
         if i > 0 {
             let prev_root_id = graph.root_ids[i - 1];
@@ -367,9 +393,30 @@ mod tests {
         }
     }
 
+    fn assert_no_same_depth_overlaps(layout: &LayoutResult, config: &LayoutConfig) {
+        let mut by_depth: BTreeMap<i64, Vec<&LayoutNode>> = BTreeMap::new();
+        for n in layout.nodes.values() {
+            let depth = (n.x / config.horizontal_spacing).round() as i64;
+            by_depth.entry(depth).or_default().push(n);
+        }
+        for mut arr in by_depth.into_values() {
+            arr.sort_by(|a, b| a.y.total_cmp(&b.y));
+            for pair in arr.windows(2) {
+                assert!(
+                    pair[1].y >= pair[0].y + pair[0].height,
+                    "overlap between node {} (bottom {}) and node {} (top {})",
+                    pair[0].id,
+                    pair[0].y + pair[0].height,
+                    pair[1].id,
+                    pair[1].y
+                );
+            }
+        }
+    }
+
     #[test]
     fn single_leaf_node() {
-        let graph = Graph::from_nodes(vec![node(1, "Root", vec![], false)]);
+        let graph = Graph::try_from_nodes(vec![node(1, "Root", vec![], false)]).unwrap();
         let layout = compute_layout(&graph, &LayoutConfig::default());
         assert_eq!(layout.nodes.len(), 1);
         let root = &layout.nodes[&1];
@@ -379,11 +426,12 @@ mod tests {
 
     #[test]
     fn root_with_two_children_centered() {
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             node(1, "Root", vec![2, 3], false),
             node(2, "Child A", vec![], false),
             node(3, "Child B", vec![], false),
-        ]);
+        ])
+        .unwrap();
         let layout = compute_layout(&graph, &LayoutConfig::default());
         let root = &layout.nodes[&1];
         let a = &layout.nodes[&2];
@@ -401,11 +449,12 @@ mod tests {
 
     #[test]
     fn multiple_roots_stacked() {
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             node(1, "A", vec![], false),
             node(2, "B", vec![], false),
             node(3, "C", vec![], false),
-        ]);
+        ])
+        .unwrap();
         let layout = compute_layout(&graph, &LayoutConfig::default());
         assert!(layout.nodes[&2].y > layout.nodes[&1].y);
         assert!(layout.nodes[&3].y > layout.nodes[&2].y);
@@ -413,7 +462,7 @@ mod tests {
 
     #[test]
     fn back_edge_does_not_loop() {
-        // Construct manually to include a back-edge bypassing from_nodes sanitization.
+        // Construct manually to include a back-edge bypassing try_from_nodes validation.
         let mut graph = Graph {
             nodes: vec![
                 node(1, "Root", vec![2], false),
@@ -435,11 +484,12 @@ mod tests {
 
     #[test]
     fn collapsed_hides_children() {
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             node(1, "Root", vec![2, 3], true),
             node(2, "A", vec![], false),
             node(3, "B", vec![], false),
-        ]);
+        ])
+        .unwrap();
         let layout = compute_layout(&graph, &LayoutConfig::default());
         assert_eq!(layout.nodes.len(), 1);
         assert!(layout.nodes.contains_key(&1));
@@ -449,10 +499,11 @@ mod tests {
     #[test]
     fn bounds_empty_and_non_empty() {
         assert_eq!(get_layout_bounds(&BTreeMap::new()), LayoutBounds::default());
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             node(1, "Root", vec![2], false),
             node(2, "Child", vec![], false),
-        ]);
+        ])
+        .unwrap();
         let layout = compute_layout(&graph, &LayoutConfig::default());
         assert!(layout.bounds.width > 0.0);
         assert!(layout.bounds.height > 0.0);
@@ -464,14 +515,15 @@ mod tests {
         detailed.details = Some("Has details".into());
         detailed.deadline = Some("2026-05-01T00:00:00Z".into());
 
-        let graph = Graph::from_nodes(vec![node(1, "Simple", vec![], false), detailed]);
+        let graph =
+            Graph::try_from_nodes(vec![node(1, "Simple", vec![], false), detailed]).unwrap();
         let layout = compute_layout(&graph, &LayoutConfig::default());
         assert!(layout.nodes[&2].height > layout.nodes[&1].height);
     }
 
     #[test]
     fn no_same_depth_overlaps_many_siblings() {
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             node(1, "Root", vec![2, 3, 4], false),
             node(2, "P1", vec![], false),
             node(3, "P2", vec![5, 6, 7, 8, 9], false),
@@ -483,20 +535,11 @@ mod tests {
             node(9, "Q5", vec![], false),
             node(10, "R1", vec![], false),
             node(11, "R2", vec![], false),
-        ]);
-        let layout = compute_layout(&graph, &LayoutConfig::default());
-
-        let mut by_depth: BTreeMap<i64, Vec<&LayoutNode>> = BTreeMap::new();
-        for n in layout.nodes.values() {
-            let depth = (n.x / 280.0).round() as i64;
-            by_depth.entry(depth).or_default().push(n);
-        }
-        for mut arr in by_depth.into_values() {
-            arr.sort_by(|a, b| a.y.total_cmp(&b.y));
-            for pair in arr.windows(2) {
-                assert!(pair[1].y >= pair[0].y + pair[0].height);
-            }
-        }
+        ])
+        .unwrap();
+        let config = LayoutConfig::default();
+        let layout = compute_layout(&graph, &config);
+        assert_no_same_depth_overlaps(&layout, &config);
     }
 
     #[test]
@@ -504,12 +547,13 @@ mod tests {
         let mut tall = node(3, "B", vec![4], false);
         tall.details = Some("Tall node".into());
         tall.deadline = Some("2026-05-01".into());
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             node(1, "Root", vec![2, 3], false),
             node(2, "A", vec![], false),
             tall,
             node(4, "C1", vec![], false),
-        ]);
+        ])
+        .unwrap();
         let layout = compute_layout(&graph, &LayoutConfig::default());
         let a = &layout.nodes[&2];
         let b = &layout.nodes[&3];
@@ -520,10 +564,11 @@ mod tests {
 
     #[test]
     fn custom_horizontal_spacing() {
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             node(1, "Root", vec![2], false),
             node(2, "Child", vec![], false),
-        ]);
+        ])
+        .unwrap();
         let config = LayoutConfig {
             horizontal_spacing: 400.0,
             ..Default::default()
@@ -542,14 +587,107 @@ mod tests {
 
     #[test]
     fn diamond_places_shared_child_once() {
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             node(1, "Root", vec![2, 3], false),
             node(2, "A", vec![4], false),
             node(3, "B", vec![4], false),
             node(4, "C", vec![], false),
-        ]);
-        let layout = compute_layout(&graph, &LayoutConfig::default());
+        ])
+        .unwrap();
+        let config = LayoutConfig::default();
+        let layout = compute_layout(&graph, &config);
         assert_eq!(layout.nodes.len(), 4);
         assert_eq!(layout.nodes[&4].x, 560.0);
+        assert_no_same_depth_overlaps(&layout, &config);
+    }
+
+    #[test]
+    fn diamond_with_subtree_preserves_exact_vertical_spacing() {
+        let graph = Graph::try_from_nodes(vec![
+            node(1, "Root", vec![2, 3], false),
+            node(2, "A", vec![4], false),
+            node(3, "B", vec![4], false),
+            node(4, "C", vec![5, 6], false),
+            node(5, "D", vec![], false),
+            node(6, "E", vec![], false),
+        ])
+        .unwrap();
+        let config = LayoutConfig::default();
+        let layout = compute_layout(&graph, &config);
+
+        assert_eq!(layout.nodes.len(), 6);
+        let c = &layout.nodes[&4];
+        let d = &layout.nodes[&5];
+        let e = &layout.nodes[&6];
+        assert_eq!(e.y - (d.y + d.height), config.vertical_spacing);
+        assert_eq!(c.y, ((d.y + d.height / 2.0) + (e.y + e.height / 2.0)) / 2.0);
+        assert!(layout.edges.contains(&LayoutEdge { from: 2, to: 4 }));
+        assert!(layout.edges.contains(&LayoutEdge { from: 3, to: 4 }));
+        assert_no_same_depth_overlaps(&layout, &config);
+    }
+
+    #[test]
+    fn chained_diamonds_do_not_compound_shifts() {
+        let graph = Graph::try_from_nodes(vec![
+            node(1, "Root", vec![2, 3], false),
+            node(2, "A1", vec![4], false),
+            node(3, "B1", vec![4], false),
+            node(4, "C1", vec![5, 6], false),
+            node(5, "A2", vec![7], false),
+            node(6, "B2", vec![7], false),
+            node(7, "C2", vec![8, 9], false),
+            node(8, "G", vec![], false),
+            node(9, "H", vec![], false),
+        ])
+        .unwrap();
+        let config = LayoutConfig::default();
+        let layout = compute_layout(&graph, &config);
+
+        let g = &layout.nodes[&8];
+        let h = &layout.nodes[&9];
+        assert_eq!(h.y - (g.y + g.height), config.vertical_spacing);
+        assert_no_same_depth_overlaps(&layout, &config);
+    }
+
+    #[test]
+    fn unequal_depth_shared_child_places_once_and_draws_all_edges() {
+        let config = LayoutConfig::default();
+        for root_children in [vec![2, 4], vec![4, 2]] {
+            let graph = Graph::try_from_nodes(vec![
+                node(1, "Root", root_children, false),
+                node(2, "A", vec![3], false),
+                node(3, "B", vec![4], false),
+                node(4, "C", vec![5, 6], false),
+                node(5, "D", vec![], false),
+                node(6, "E", vec![], false),
+            ])
+            .unwrap();
+            let layout = compute_layout(&graph, &config);
+            assert_eq!(layout.nodes.len(), 6);
+            assert!(layout.edges.contains(&LayoutEdge { from: 1, to: 4 }));
+            assert!(layout.edges.contains(&LayoutEdge { from: 3, to: 4 }));
+            let d = &layout.nodes[&5];
+            let e = &layout.nodes[&6];
+            assert_eq!(e.y - (d.y + d.height), config.vertical_spacing);
+            assert_no_same_depth_overlaps(&layout, &config);
+        }
+    }
+
+    #[test]
+    fn shared_child_shown_when_first_parent_collapsed() {
+        let graph = Graph::try_from_nodes(vec![
+            node(1, "Root", vec![2, 3], false),
+            node(2, "Collapsed A", vec![4], true),
+            node(3, "Expanded B", vec![4], false),
+            node(4, "Shared C", vec![], false),
+        ])
+        .unwrap();
+        let config = LayoutConfig::default();
+        let layout = compute_layout(&graph, &config);
+        assert_eq!(layout.nodes.len(), 4);
+        assert_eq!(layout.nodes[&4].x, config.horizontal_spacing * 2.0);
+        assert!(!layout.edges.contains(&LayoutEdge { from: 2, to: 4 }));
+        assert!(layout.edges.contains(&LayoutEdge { from: 3, to: 4 }));
+        assert_no_same_depth_overlaps(&layout, &config);
     }
 }

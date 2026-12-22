@@ -99,3 +99,7 @@ bloat. No TODO/FIXME markers, no stray console statements, minimal Rust deps
 - `docs/REINGOLD-TILFORD.md` is background reading, **not** a spec for the current layout engine. Describes the academic version (contours, threaded pointers, two-pass with `shift`/`change` bookkeeping). The actual TS implementation uses a bounding-box heuristic - justified by the constraint that X=depth means nodes in different columns can't overlap. The June bugfix doc (`records-pain/layout-y-axis-spacing.md`) is the authoritative reference. One-line pointer clarification would prevent future agent confusion.
 
 - The test-coverage inventory (`docs/records-pain/test-coverage-inventory.md`) accurately tracks 89 tests across 4 files. Its "Coverage Gaps" section is the authoritative source for what is NOT tested (React components, WASM boundary). **PWA implication (resolved 2026-09-25):** the SW/install surface now HAS automated coverage - `frontend/e2e/` runs 3 CDP-driven tests in headless Edge (boot, localStorage persistence, SW precache + offline reload). React component rendering remains the untested gap.
+
+## Dependency Decisions
+
+- **`serde_yaml = "=0.9.34"` (`ichor/Cargo.toml`, noted 2026-12-21 for #116):** Upstream `serde_yaml` is archived/deprecated (`v0.9.34+deprecated`). Decision: keep the exact pin unchanged during the DAG-invariant remediation so we do not mix a parser swap into invariant fixes. Re-evaluate in a dedicated follow-up PR (comparing a maintained fork vs. a constrained parser for Taskman's flat `TaskDocument` schema, per `AGENTS.md`).

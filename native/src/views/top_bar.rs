@@ -423,7 +423,7 @@ fn render_menu(
                     "menu-sample",
                     "Load Sample".into(),
                     p,
-                    |this, cx| this.dispatch(Event::RequestLoadSample, cx),
+                    |this, cx| this.request_load_sample(cx),
                     cx,
                 )),
         )

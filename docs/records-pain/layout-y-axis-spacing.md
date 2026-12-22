@@ -107,3 +107,11 @@ The subtree bounds scan started from empty (`Infinity`/`-Infinity`) and only con
 2. **Subtree bounds = self ∪ children:** Always initialize bounds with the node's own extent `[0, h]`, then expand to include children. This matches how leaf nodes work and prevents undersized bounding boxes for tall parents.
 3. **Bounding-box spacing is sufficient here:** In our L→R layout (X=depth), nodes at different depths are on separate columns and can't visually overlap. Full contour scanning (as in classic RT) is unnecessary - corrected bounding boxes guarantee no same-depth collisions.
 4. **O(n) complexity preserved:** No structural changes to the algorithm - only corrected arithmetic in existing calculations.
+
+---
+
+## Update (2026-12-21, #117)
+
+- **Location change:** As of PR #122, the layout engine moved from `frontend/src/engine/layout.ts` to `ichor/src/layout.rs` (pure Rust).
+- **Single-owner spanning-tree invariant:** In DAGs with shared children (e.g., diamonds `Root -> A -> C`, `Root -> B -> C`), filtering only `child.depth > parent.depth` allowed `C` to be walked under multiple parents, running `first_walk` and `apply_shifts` repeatedly and compounding shifts (`2^k` on chained diamonds). `compute_layout` now pre-builds a single-owner DFS spanning tree (`tree_children`) after seeding all valid `root_ids` at depth 0, respecting `node.collapsed`. Both `first_walk` and `apply_shifts` walk `tree_children` exclusively so every visible node is visited once per pass, while edge collection continues emitting all edges between visible uncollapsed nodes.
+- **Unchanged quirks (deferred):** Parent top-edge centering (`(first_center + last_center) / 2.0`) and the extra `estimate_node_height(prev_root)` term in multi-root spacing are intentionally left as-is in #117 to keep visual geometry unchanged.

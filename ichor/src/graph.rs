@@ -23,53 +23,99 @@ fn normalize_subtask_ids(val: Option<Vec<i64>>) -> Option<Vec<i64>> {
     }
 }
 
+fn validate_no_cycles(node_ids: &BTreeSet<i64>, nodes: &[GraphNode]) -> Result<(), String> {
+    let adj: BTreeMap<i64, &[i64]> = nodes
+        .iter()
+        .filter_map(|n| n.subtask_ids.as_deref().map(|ids| (n.id, ids)))
+        .collect();
+    // 1 = visiting (on DFS stack), 2 = finished.
+    let mut state: BTreeMap<i64, u8> = BTreeMap::new();
+    let mut stack: Vec<(i64, usize)> = Vec::new();
+
+    for &start in node_ids {
+        if state.contains_key(&start) {
+            continue;
+        }
+        state.insert(start, 1);
+        stack.push((start, 0));
+
+        while let Some((curr, next_idx)) = stack.last_mut() {
+            let children = adj.get(curr).copied().unwrap_or(&[]);
+            if *next_idx < children.len() {
+                let child = children[*next_idx];
+                *next_idx += 1;
+                match state.get(&child).copied() {
+                    Some(1) => {
+                        return Err(format!(
+                            "Cycle detected involving nodes {curr} and {child}."
+                        ));
+                    }
+                    Some(2) => {}
+                    _ => {
+                        state.insert(child, 1);
+                        stack.push((child, 0));
+                    }
+                }
+            } else {
+                state.insert(*curr, 2);
+                stack.pop();
+            }
+        }
+    }
+
+    Ok(())
+}
+
 impl Graph {
-    /// Build a graph from a list of nodes.
+    /// Build and validate a DAG from a list of nodes.
     ///
-    /// Constructs deterministic `BTreeMap` adjacency and reverse adjacency lists,
-    /// fills `parent_ids` on every node, and computes sorted `root_ids`.
+    /// Deduplicates `subtask_ids` (preserving first-seen order), constructs
+    /// deterministic `BTreeMap` adjacency and reverse adjacency lists, fills
+    /// `parent_ids` on every node, and computes sorted `root_ids`.
     ///
-    /// Prevents full graph cycles by stripping root node IDs from all
-    /// `subtask_ids` vectors - a root referencing itself or another root
-    /// would break the DAG invariant.
-    pub fn from_nodes(nodes: Vec<GraphNode>) -> Self {
-        let mut referenced_ids: BTreeSet<i64> = BTreeSet::new();
-        for node in &nodes {
+    /// Rejects duplicate node IDs, self-loops, dangling `subtask_ids`, and any
+    /// cycle (including non-root and pure cycles).
+    pub fn try_from_nodes(nodes: Vec<GraphNode>) -> Result<Self, String> {
+        let mut node_ids: BTreeSet<i64> = BTreeSet::new();
+        let mut normalized_nodes: Vec<GraphNode> = Vec::with_capacity(nodes.len());
+
+        for mut node in nodes {
+            if !node_ids.insert(node.id) {
+                return Err(format!("Duplicate node id {}.", node.id));
+            }
+            node.subtask_ids = normalize_subtask_ids(node.subtask_ids);
+            normalized_nodes.push(node);
+        }
+
+        for node in &normalized_nodes {
             if let Some(ref subtask_ids) = node.subtask_ids {
-                for sub_id in subtask_ids {
-                    referenced_ids.insert(*sub_id);
+                for &sub_id in subtask_ids {
+                    if sub_id == node.id {
+                        return Err(format!(
+                            "Node {} cannot reference itself as a subtask.",
+                            node.id
+                        ));
+                    }
+                    if !node_ids.contains(&sub_id) {
+                        return Err(format!(
+                            "Node {} references nonexistent subtask id {sub_id}.",
+                            node.id
+                        ));
+                    }
                 }
             }
         }
 
-        let root_ids: BTreeSet<i64> = nodes
-            .iter()
-            .filter(|n| !referenced_ids.contains(&n.id))
-            .map(|n| n.id)
-            .collect();
-
-        // Sanitize subtask_ids by removing any root node references.
-        let sanitized_nodes: Vec<GraphNode> = nodes
-            .into_iter()
-            .map(|mut node| {
-                if let Some(ref mut subtask_ids) = node.subtask_ids {
-                    subtask_ids.retain(|id| !root_ids.contains(id));
-                    if subtask_ids.is_empty() {
-                        node.subtask_ids = None;
-                    }
-                }
-                node
-            })
-            .collect();
+        validate_no_cycles(&node_ids, &normalized_nodes)?;
 
         let mut graph = Graph {
-            nodes: sanitized_nodes,
+            nodes: normalized_nodes,
             adjacency: BTreeMap::new(),
             reverse_adjacency: BTreeMap::new(),
             root_ids: Vec::new(),
         };
         graph.rebuild_indexes();
-        graph
+        Ok(graph)
     }
 
     /// Recompute `adjacency`, `reverse_adjacency`, `parent_ids`, and sorted `root_ids`
@@ -116,12 +162,12 @@ impl Graph {
         self.root_ids = root_ids;
     }
 
-    /// Parse a YAML task document into a sanitized `Graph`.
+    /// Parse a YAML task document into a validated `Graph`.
     pub fn from_yaml(yaml: &str) -> Result<Self, String> {
         let doc: TaskDocument =
             serde_yaml::from_str(yaml).map_err(|e| format!("YAML error: {e}"))?;
         let graph_nodes = GraphBuilder::nodes_from_yaml(doc.nodes);
-        Ok(Self::from_nodes(graph_nodes))
+        Self::try_from_nodes(graph_nodes)
     }
 
     /// Serialize this graph into the human-readable YAML `TaskDocument` schema.
@@ -225,7 +271,16 @@ impl Graph {
     ///
     /// Returns the ID of the newly created node.
     pub fn add_node(&mut self, parent_id: Option<i64>, input: NodeInput) -> Result<i64, String> {
-        let new_id = self.nodes.iter().map(|n| n.id).max().map_or(1, |m| m + 1);
+        if input.name.trim().is_empty() {
+            return Err("Task name cannot be empty.".to_string());
+        }
+
+        let new_id = match self.nodes.iter().map(|n| n.id).max() {
+            Some(max_id) => max_id
+                .checked_add(1)
+                .ok_or_else(|| "Cannot allocate new node ID: i64 overflow.".to_string())?,
+            None => 1,
+        };
 
         if let Some(pid) = parent_id
             && !self.nodes.iter().any(|n| n.id == pid)
@@ -234,6 +289,22 @@ impl Graph {
         }
 
         let subtask_ids = normalize_subtask_ids(input.subtask_ids);
+        if let Some(ref proposed) = subtask_ids {
+            for &child_id in proposed {
+                if child_id == new_id {
+                    return Err("A task cannot be a subtask of itself.".to_string());
+                }
+                if !self.nodes.iter().any(|n| n.id == child_id) {
+                    return Err(format!("Subtask node with id {child_id} not found"));
+                }
+                if let Some(pid) = parent_id
+                    && self.can_reach(child_id, pid)
+                {
+                    return Err("Cannot add subtask: would create a cycle.".to_string());
+                }
+            }
+        }
+
         let new_node = GraphNode {
             id: new_id,
             name: input.name,
@@ -242,36 +313,21 @@ impl Graph {
             important: input.important,
             done: input.done,
             subtask_ids,
-            parent_ids: parent_id.map(|pid| vec![pid]),
+            parent_ids: None,
             collapsed: false,
         };
 
-        if let Some(pid) = parent_id {
-            if let Some(parent) = self.nodes.iter_mut().find(|n| n.id == pid) {
-                let subtasks = parent.subtask_ids.get_or_insert_with(Vec::new);
-                if !subtasks.contains(&new_id) {
-                    subtasks.push(new_id);
-                }
+        if let Some(pid) = parent_id
+            && let Some(parent) = self.nodes.iter_mut().find(|n| n.id == pid)
+        {
+            let subtasks = parent.subtask_ids.get_or_insert_with(Vec::new);
+            if !subtasks.contains(&new_id) {
+                subtasks.push(new_id);
             }
-            self.adjacency.entry(pid).or_default().push(new_id);
-            self.reverse_adjacency.entry(new_id).or_default().push(pid);
-            self.root_ids.retain(|&id| id != new_id);
-        } else {
-            self.root_ids.push(new_id);
-            self.root_ids.sort_unstable();
-        }
-
-        if let Some(ref sub_ids) = new_node.subtask_ids {
-            for sub_id in sub_ids {
-                let rev = self.reverse_adjacency.entry(*sub_id).or_default();
-                if !rev.contains(&new_id) {
-                    rev.push(new_id);
-                }
-            }
-            self.adjacency.insert(new_id, sub_ids.clone());
         }
 
         self.nodes.push(new_node);
+        self.rebuild_indexes();
         Ok(new_id)
     }
 
@@ -350,66 +406,18 @@ impl Graph {
 
         // Re-map each child to ALL parents (DAG fan-out).
         for child_id in &children {
-            let mut child_parents = self
-                .reverse_adjacency
-                .get(child_id)
-                .cloned()
-                .unwrap_or_default();
-            child_parents.retain(|&pid| pid != node_id);
-            for parent_id in &parents {
-                if !child_parents.contains(parent_id) {
-                    child_parents.push(*parent_id);
-                }
-            }
-            self.reverse_adjacency.insert(*child_id, child_parents);
-
-            if let Some(child_node) = self.nodes.iter_mut().find(|n| n.id == *child_id) {
-                let mut pids = child_node.parent_ids.clone().unwrap_or_default();
-                pids.retain(|&pid| pid != node_id);
-                for parent_id in &parents {
-                    if !pids.contains(parent_id) {
-                        pids.push(*parent_id);
-                    }
-                }
-                child_node.parent_ids = if pids.is_empty() { None } else { Some(pids) };
-            }
-
             for parent_id in &parents {
                 if let Some(parent_node) = self.nodes.iter_mut().find(|n| n.id == *parent_id) {
-                    let mut subtasks = parent_node.subtask_ids.clone().unwrap_or_default();
+                    let subtasks = parent_node.subtask_ids.get_or_insert_with(Vec::new);
                     if !subtasks.contains(child_id) {
                         subtasks.push(*child_id);
                     }
-                    parent_node.subtask_ids = Some(subtasks);
-                }
-                let parent_children = self.adjacency.entry(*parent_id).or_default();
-                if !parent_children.contains(child_id) {
-                    parent_children.push(*child_id);
                 }
             }
         }
 
         self.nodes.retain(|n| n.id != node_id);
-        self.adjacency.remove(&node_id);
-        self.reverse_adjacency.remove(&node_id);
-
-        for children_list in self.adjacency.values_mut() {
-            children_list.retain(|&cid| cid != node_id);
-        }
-        self.adjacency.retain(|_, list| !list.is_empty());
-
-        for parents_list in self.reverse_adjacency.values_mut() {
-            parents_list.retain(|&pid| pid != node_id);
-        }
-        self.reverse_adjacency.retain(|_, list| !list.is_empty());
-
         for node in &mut self.nodes {
-            if let Some(ref mut pids) = node.parent_ids {
-                pids.retain(|&pid| pid != node_id);
-                if pids.is_empty() {
-                    node.parent_ids = None;
-                }
-            }
             if let Some(ref mut subtasks) = node.subtask_ids {
                 subtasks.retain(|&sid| sid != node_id);
                 if subtasks.is_empty() {
@@ -418,20 +426,7 @@ impl Graph {
             }
         }
 
-        let referenced_ids: BTreeSet<i64> = self
-            .nodes
-            .iter()
-            .filter_map(|n| n.subtask_ids.as_ref())
-            .flat_map(|ids| ids.iter().copied())
-            .collect();
-        self.root_ids = self
-            .nodes
-            .iter()
-            .filter(|n| !referenced_ids.contains(&n.id))
-            .map(|n| n.id)
-            .collect();
-        self.root_ids.sort_unstable();
-
+        self.rebuild_indexes();
         Ok(())
     }
 }
@@ -456,7 +451,7 @@ impl GraphBuilder {
                 } else {
                     Some(node.subtask_ids)
                 },
-                parent_ids: None, // Populated by Graph::from_nodes
+                parent_ids: None, // Populated by Graph::try_from_nodes
                 collapsed: false,
             })
             .collect()
@@ -751,10 +746,11 @@ nodes:
 
     #[test]
     fn test_create_child_node() {
-        let mut graph = Graph::from_nodes(vec![
+        let mut graph = Graph::try_from_nodes(vec![
             make_node(1, "Parent", vec![2]),
             make_node(2, "Child", vec![]),
-        ]);
+        ])
+        .unwrap();
 
         let id = graph.add_node(Some(1), input("Sibling")).unwrap();
         assert_eq!(id, 3);
@@ -810,10 +806,11 @@ nodes:
 
     #[test]
     fn test_create_node_fails_with_invalid_parent() {
-        let mut graph = Graph::from_nodes(vec![
+        let mut graph = Graph::try_from_nodes(vec![
             make_node(1, "Root", vec![2]),
             make_node(2, "C", vec![]),
-        ]);
+        ])
+        .unwrap();
         let err = graph.add_node(Some(999), input("Orphan")).unwrap_err();
         assert!(err.contains("999"));
         assert_eq!(graph.nodes.len(), 2);
@@ -822,40 +819,45 @@ nodes:
     #[test]
     fn test_create_node_auto_id_skips_existing_ids() {
         let mut graph =
-            Graph::from_nodes(vec![make_node(1, "A", vec![]), make_node(3, "C", vec![])]);
+            Graph::try_from_nodes(vec![make_node(1, "A", vec![]), make_node(3, "C", vec![])])
+                .unwrap();
         let id = graph.add_node(None, input("B")).unwrap();
         assert_eq!(id, 4);
     }
 
     #[test]
-    fn test_create_node_with_subtask_ids() {
-        let mut graph = Graph::from_nodes(vec![
+    fn test_create_node_with_subtask_ids_adopts_existing_roots() {
+        let mut graph = Graph::try_from_nodes(vec![
             make_node(1, "Root", vec![]),
             make_node(2, "Child A", vec![]),
             make_node(3, "Child B", vec![]),
-        ]);
+        ])
+        .unwrap();
 
         let id = graph
             .add_node(
                 Some(1),
                 NodeInput {
                     name: "Middle".into(),
-                    subtask_ids: Some(vec![2, 3]),
+                    subtask_ids: Some(vec![2, 3, 2]),
                     ..Default::default()
                 },
             )
             .unwrap();
 
         assert_eq!(graph.get_node(id).unwrap().subtask_ids, Some(vec![2, 3]));
-        assert!(graph.reverse_adjacency.get(&2).unwrap().contains(&id));
-        assert!(graph.reverse_adjacency.get(&3).unwrap().contains(&id));
-        assert_eq!(graph.adjacency.get(&id).unwrap(), &vec![2, 3]);
+        assert_eq!(graph.root_ids, vec![1]);
+        assert_eq!(graph.get_node(2).unwrap().parent_ids, Some(vec![id]));
+        assert_eq!(graph.get_node(3).unwrap().parent_ids, Some(vec![id]));
+        assert_eq!(graph.reverse_adjacency.get(&2), Some(&vec![id]));
+        assert_eq!(graph.reverse_adjacency.get(&3), Some(&vec![id]));
+        assert_eq!(graph.adjacency.get(&id), Some(&vec![2, 3]));
     }
 
     #[test]
-    fn test_create_with_nonexistent_subtask_ids() {
-        let mut graph = Graph::from_nodes(vec![make_node(1, "Root", vec![])]);
-        let id = graph
+    fn test_create_with_nonexistent_subtask_ids_rejected() {
+        let mut graph = Graph::try_from_nodes(vec![make_node(1, "Root", vec![])]).unwrap();
+        let err = graph
             .add_node(
                 Some(1),
                 NodeInput {
@@ -864,9 +866,43 @@ nodes:
                     ..Default::default()
                 },
             )
-            .unwrap();
-        assert_eq!(graph.get_node(id).unwrap().subtask_ids, Some(vec![99, 100]));
-        assert!(graph.reverse_adjacency.get(&99).unwrap().contains(&id));
+            .unwrap_err();
+        assert!(err.contains("99"));
+        assert_eq!(graph.nodes.len(), 1);
+        assert!(!graph.reverse_adjacency.contains_key(&99));
+    }
+
+    #[test]
+    fn test_create_node_rejects_cycles_blank_name_and_id_overflow() {
+        let mut graph = Graph::try_from_nodes(vec![
+            make_node(1, "Root", vec![2]),
+            make_node(2, "Child", vec![]),
+        ])
+        .unwrap();
+
+        // Blank name rejected (parity with update_node).
+        let err = graph.add_node(None, input("   ")).unwrap_err();
+        assert!(err.contains("empty"));
+
+        // Creating node 3 under 2 with subtask 1 would form 1 -> 2 -> 3 -> 1.
+        let err = graph
+            .add_node(
+                Some(2),
+                NodeInput {
+                    name: "Cycle".into(),
+                    subtask_ids: Some(vec![1]),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert!(err.contains("cycle"));
+        assert_eq!(graph.nodes.len(), 2);
+
+        // Overflow at i64::MAX returns an error instead of panicking/wrapping.
+        let mut max_graph =
+            Graph::try_from_nodes(vec![make_node(i64::MAX, "Max", vec![])]).unwrap();
+        let err = max_graph.add_node(None, input("Overflow")).unwrap_err();
+        assert!(err.contains("overflow"));
     }
 
     #[test]
@@ -910,25 +946,67 @@ nodes:
     }
 
     #[test]
-    fn test_from_nodes_populates_parent_ids_and_sorts_roots() {
-        let graph = Graph::from_nodes(vec![
-            make_node(5, "Root 5", vec![10]),
+    fn test_try_from_nodes_populates_parent_ids_dedups_subtasks_and_sorts_roots() {
+        let graph = Graph::try_from_nodes(vec![
+            make_node(5, "Root 5", vec![10, 10]),
             make_node(1, "Root 1", vec![]),
             make_node(10, "Child", vec![]),
-        ]);
+        ])
+        .unwrap();
         assert_eq!(graph.root_ids, vec![1, 5]);
+        assert_eq!(graph.get_node(5).unwrap().subtask_ids, Some(vec![10]));
+        assert_eq!(graph.adjacency.get(&5), Some(&vec![10]));
         assert_eq!(graph.get_node(10).unwrap().parent_ids, Some(vec![5]));
         assert_eq!(graph.get_node(5).unwrap().parent_ids, None);
     }
 
     #[test]
+    fn test_try_from_nodes_rejects_invalid_graphs() {
+        // Duplicate node IDs.
+        let err = Graph::try_from_nodes(vec![
+            make_node(1, "First", vec![]),
+            make_node(1, "Second", vec![]),
+        ])
+        .unwrap_err();
+        assert!(err.contains("Duplicate node id 1"));
+
+        // Dangling subtask ref.
+        let err = Graph::try_from_nodes(vec![make_node(1, "Root", vec![99])]).unwrap_err();
+        assert!(err.contains("99"));
+
+        // Self-loop on non-root.
+        let err = Graph::try_from_nodes(vec![
+            make_node(1, "Root", vec![2]),
+            make_node(2, "SelfLoop", vec![2]),
+        ])
+        .unwrap_err();
+        assert!(err.contains("itself"));
+
+        // Non-root cycle: 1 -> 2 -> 3 -> 2.
+        let err = Graph::try_from_nodes(vec![
+            make_node(1, "Root", vec![2]),
+            make_node(2, "B", vec![3]),
+            make_node(3, "C", vec![2]),
+        ])
+        .unwrap_err();
+        assert!(err.contains("Cycle"));
+
+        // Pure cycle: 1 -> 2 -> 1 (no roots).
+        let err =
+            Graph::try_from_nodes(vec![make_node(1, "A", vec![2]), make_node(2, "B", vec![1])])
+                .unwrap_err();
+        assert!(err.contains("Cycle"));
+    }
+
+    #[test]
     fn test_update_node_rebuilds_indexes_and_rejects_cycles() {
-        let mut graph = Graph::from_nodes(vec![
+        let mut graph = Graph::try_from_nodes(vec![
             make_node(1, "A", vec![2]),
             make_node(2, "B", vec![3]),
             make_node(3, "C", vec![]),
             make_node(4, "D", vec![]),
-        ]);
+        ])
+        .unwrap();
 
         // Reject self-cycle.
         let err = graph
@@ -983,7 +1061,7 @@ nodes:
 
     #[test]
     fn test_update_node_rejects_empty_name_and_missing_node() {
-        let mut graph = Graph::from_nodes(vec![make_node(1, "A", vec![])]);
+        let mut graph = Graph::try_from_nodes(vec![make_node(1, "A", vec![])]).unwrap();
         assert!(graph.update_node(99, input("X")).is_err());
         assert!(graph.update_node(1, input("   ")).is_err());
     }
@@ -1030,11 +1108,12 @@ nodes:
 
     #[test]
     fn test_delete_child_then_add_replacement() {
-        let mut graph = Graph::from_nodes(vec![
+        let mut graph = Graph::try_from_nodes(vec![
             make_node(1, "A", vec![2, 3]),
             make_node(2, "B", vec![]),
             make_node(3, "C", vec![]),
-        ]);
+        ])
+        .unwrap();
         graph.delete_node(2).unwrap();
         let new_id = graph.add_node(Some(1), input("D")).unwrap();
 
@@ -1047,12 +1126,35 @@ nodes:
     }
 
     #[test]
+    fn test_delete_keeps_sorted_indexes_and_drops_empty_entries() {
+        let mut graph = Graph::try_from_nodes(vec![
+            make_node(10, "Root10", vec![5]),
+            make_node(2, "Root2", vec![5]),
+            make_node(5, "Middle", vec![7]),
+            make_node(7, "Leaf", vec![]),
+        ])
+        .unwrap();
+        graph.delete_node(5).unwrap();
+        assert_eq!(graph.get_node(7).unwrap().parent_ids, Some(vec![2, 10]));
+        assert_eq!(graph.reverse_adjacency.get(&7), Some(&vec![2, 10]));
+        assert!(!graph.adjacency.contains_key(&5));
+        assert!(!graph.reverse_adjacency.contains_key(&5));
+
+        graph.delete_node(7).unwrap();
+        assert_eq!(graph.get_node(10).unwrap().subtask_ids, None);
+        assert_eq!(graph.get_node(2).unwrap().subtask_ids, None);
+        assert!(graph.adjacency.is_empty());
+        assert!(graph.reverse_adjacency.is_empty());
+    }
+
+    #[test]
     fn test_read_helpers() {
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             make_node(1, "P1", vec![3]),
             make_node(2, "P2", vec![3]),
             make_node(3, "Child", vec![]),
-        ]);
+        ])
+        .unwrap();
         assert_eq!(graph.get_children(1).len(), 1);
         assert!(graph.get_children(3).is_empty());
         assert_eq!(graph.get_parents(3).len(), 2);
@@ -1069,8 +1171,11 @@ nodes:
             make_node(9, "I", vec![7]),
             make_node(1, "A", vec![]),
         ];
-        let a = Graph::from_nodes(nodes.clone()).to_json().unwrap();
-        let b = Graph::from_nodes(nodes).to_json().unwrap();
+        let a = Graph::try_from_nodes(nodes.clone())
+            .unwrap()
+            .to_json()
+            .unwrap();
+        let b = Graph::try_from_nodes(nodes).unwrap().to_json().unwrap();
         assert_eq!(a, b);
     }
 }

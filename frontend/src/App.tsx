@@ -47,6 +47,7 @@ function App() {
   // Ephemeral UI-only state (not domain data).
   const [menuOpen, setMenuOpen] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [confirmLoadSample, setConfirmLoadSample] = useState(false);
   const [editingNodeId, setEditingNodeId] = useState<number | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [addParentId, setAddParentId] = useState<number | undefined>(undefined);
@@ -108,29 +109,56 @@ function App() {
       },
       openFileDialog: () => {
         void (async () => {
-          const text = await autoSaveRef.current.openFile();
-          if (text) {
-            dispatch({ type: "load_yaml", yaml: text, is_sample: false });
+          let result;
+          try {
+            result = await autoSaveRef.current.openFile();
+          } catch (err) {
+            dispatch({
+              type: "file_save_failed",
+              message:
+                err instanceof Error ? err.message : "Failed to open file",
+            });
+            return;
+          }
+
+          if (result.status === "opened") {
+            dispatch({
+              type: "load_yaml",
+              yaml: result.text,
+              file_name: result.fileName,
+              is_sample: false,
+            });
+            return;
+          }
+
+          if (result.status === "cancelled") {
             return;
           }
 
           // Fallback: legacy file input (no auto-save handle tracking).
-          await autoSaveRef.current.clearHandle();
-          dispatch({ type: "file_handle_cleared" });
-
           const input = document.createElement("input");
           input.type = "file";
           input.accept = ".yaml,.yml";
           input.onchange = async (e: Event) => {
             const file = (e.target as HTMLInputElement).files?.[0];
             if (!file) return;
-            const fallbackText = await file.text();
-            dispatch({
-              type: "load_yaml",
-              yaml: fallbackText,
-              file_name: file.name,
-              is_sample: false,
-            });
+            try {
+              const fallbackText = await file.text();
+              await autoSaveRef.current.clearHandle();
+              dispatch({ type: "file_handle_cleared" });
+              dispatch({
+                type: "load_yaml",
+                yaml: fallbackText,
+                file_name: file.name,
+                is_sample: false,
+              });
+            } catch (err) {
+              dispatch({
+                type: "file_save_failed",
+                message:
+                  err instanceof Error ? err.message : "Failed to read file",
+              });
+            }
           };
           input.click();
         })();
@@ -218,8 +246,26 @@ function App() {
 
   const handleLoadSample = () => {
     setMenuOpen(false);
+    if (autoSave.fileName || model.file_name) {
+      setConfirmLoadSample(true);
+      return;
+    }
     dispatch({ type: "request_load_sample" });
   };
+
+  const handleConfirmLoadSample = () => {
+    setConfirmLoadSample(false);
+    dispatch({ type: "request_load_sample" });
+  };
+
+  useEffect(() => {
+    if (!confirmLoadSample) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConfirmLoadSample(false);
+    };
+    globalThis.addEventListener("keydown", handler);
+    return () => globalThis.removeEventListener("keydown", handler);
+  }, [confirmLoadSample]);
 
   const handleFileSaveAs = () => {
     setMenuOpen(false);
@@ -1099,6 +1145,99 @@ function App() {
                 }}
               >
                 Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Load Sample Confirmation Modal ─── */}
+      {confirmLoadSample && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 200,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: c["--backdrop"],
+          }}
+          onClick={() => setConfirmLoadSample(false)}
+        >
+          <div
+            style={{
+              background: c["--bg-secondary"],
+              borderRadius: 12,
+              padding: "28px 32px",
+              maxWidth: 420,
+              width: "90%",
+              boxShadow: "0 12px 40px rgba(0,0,0,0.2)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2
+              style={{
+                margin: "0 0 8px",
+                fontSize: 20,
+                fontWeight: 600,
+                color: c["--text-primary"],
+              }}
+            >
+              Load sample graph?
+            </h2>
+            <p
+              style={{
+                margin: "0 0 20px",
+                fontSize: 14,
+                lineHeight: 1.6,
+                color: c["--text-secondary"],
+              }}
+            >
+              Loading the sample will replace your current view and disconnect{" "}
+              <strong>
+                {autoSave.fileName ?? model.file_name ?? "the linked file"}
+              </strong>{" "}
+              from auto-save. Your file on disk will not be modified.
+            </p>
+            <div
+              style={{
+                display: "flex",
+                gap: 8,
+                justifyContent: "flex-end",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setConfirmLoadSample(false)}
+                style={{
+                  padding: "8px 16px",
+                  fontSize: 13,
+                  fontWeight: 500,
+                  background: "transparent",
+                  color: c["--text-primary"],
+                  border: `1px solid ${c["--border-color"]}`,
+                  borderRadius: 6,
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmLoadSample}
+                style={{
+                  padding: "8px 20px",
+                  fontSize: 13,
+                  fontWeight: 500,
+                  background: c["--accent"],
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: 6,
+                  cursor: "pointer",
+                }}
+              >
+                Load Sample
               </button>
             </div>
           </div>
