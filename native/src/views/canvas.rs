@@ -11,6 +11,42 @@ use ichor::layout::LayoutResult;
 use crate::app::{NODE_WIDTH, TaskmanApp};
 use crate::theme::Palette;
 
+const MIN_ZOOM: f32 = 0.1;
+const MAX_ZOOM: f32 = 3.0;
+const SCROLL_ZOOM_IN: f32 = 1.1;
+const SCROLL_ZOOM_OUT: f32 = 0.9;
+const BUTTON_ZOOM_STEP: f32 = 1.2;
+const BASE_FONT_SIZE: f32 = 12.0;
+const BASE_LINE_HEIGHT: f32 = 16.0;
+
+/// Compute new `(viewport_x, viewport_y, zoom)` pivoting around `(mouse_x, mouse_y)` in
+/// canvas-local coordinates. Returns `None` when `dy == 0.0` or zoom is already clamped.
+fn apply_cursor_zoom(
+    viewport_x: f32,
+    viewport_y: f32,
+    zoom: f32,
+    mouse_x: f32,
+    mouse_y: f32,
+    dy: f32,
+) -> Option<(f32, f32, f32)> {
+    if dy == 0.0 {
+        return None;
+    }
+    let factor = if dy > 0.0 {
+        SCROLL_ZOOM_IN
+    } else {
+        SCROLL_ZOOM_OUT
+    };
+    let new_zoom = (zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+    if (new_zoom - zoom).abs() < f32::EPSILON {
+        return None;
+    }
+    let scale = new_zoom / zoom;
+    let x = mouse_x - (mouse_x - viewport_x) * scale;
+    let y = mouse_y - (mouse_y - viewport_y) * scale;
+    Some((x, y, new_zoom))
+}
+
 pub fn render(
     app: &TaskmanApp,
     layout: &LayoutResult,
@@ -21,6 +57,7 @@ pub fn render(
     let vp_x = app.viewport_x;
     let vp_y = app.viewport_y;
     let zoom = app.zoom;
+    let canvas_origin = app.canvas_origin.clone();
     let selected = app.model.selected_node_id;
     let is_empty = app.model.graph.nodes.is_empty();
     let first_root = app.model.graph.root_ids.first().copied();
@@ -41,6 +78,9 @@ pub fn render(
             ))
         })
         .collect();
+
+    let node_font = px(BASE_FONT_SIZE * zoom);
+    let node_line_h = px(BASE_LINE_HEIGHT * zoom);
 
     let node_elements: Vec<AnyElement> = layout
         .nodes
@@ -84,16 +124,16 @@ pub fn render(
                 .left(px(sx))
                 .top(px(sy))
                 .w(px(sw))
-                .min_h(px(sh))
-                .px(px((10.0 * zoom).max(4.0)))
-                .py(px((6.0 * zoom).max(3.0)))
-                .rounded(px((6.0 * zoom).max(3.0)))
+                .h(px(sh))
+                .px(px(10.0 * zoom))
+                .py(px(6.0 * zoom))
+                .rounded(px(6.0 * zoom))
                 .bg(fill)
-                .border_1()
+                .border(px(zoom))
                 .border_color(stroke)
                 .flex()
                 .flex_col()
-                .gap(px((2.0 * zoom).max(1.0)))
+                .gap(px(2.0 * zoom))
                 .cursor_pointer()
                 .overflow_hidden()
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
@@ -114,12 +154,13 @@ pub fn render(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(4.0))
+                        .gap(px(4.0 * zoom))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .text_xs()
+                                .text_size(node_font)
+                                .line_height(node_line_h)
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(if is_done {
                                     p.text_secondary
@@ -136,10 +177,11 @@ pub fn render(
                         .children(has_children.then(|| {
                             div()
                                 .id(("collapse-btn", node_id as u64))
-                                .px(px(4.0))
-                                .rounded(px(3.0))
+                                .px(px(4.0 * zoom))
+                                .rounded(px(3.0 * zoom))
                                 .bg(p.bg_primary)
-                                .text_xs()
+                                .text_size(node_font)
+                                .line_height(node_line_h)
                                 .text_color(p.accent)
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -161,7 +203,8 @@ pub fn render(
             {
                 card = card.child(
                     div()
-                        .text_xs()
+                        .text_size(node_font)
+                        .line_height(node_line_h)
                         .text_color(p.text_secondary)
                         .truncate()
                         .child(d),
@@ -172,7 +215,8 @@ pub fn render(
             {
                 card = card.child(
                     div()
-                        .text_xs()
+                        .text_size(node_font)
+                        .line_height(node_line_h)
                         .text_color(p.text_secondary)
                         .truncate()
                         .child(dl),
@@ -228,9 +272,22 @@ pub fn render(
                 )
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     let dy = f32::from(event.delta.pixel_delta(px(16.0)).y);
-                    let factor = if dy > 0.0 { 1.1 } else { 0.9 };
-                    this.zoom = (this.zoom * factor).clamp(0.25, 2.5);
-                    cx.notify();
+                    let (ox, oy) = this.canvas_origin.get();
+                    let mouse_x = f32::from(event.position.x) - ox;
+                    let mouse_y = f32::from(event.position.y) - oy;
+                    if let Some((x, y, new_zoom)) = apply_cursor_zoom(
+                        this.viewport_x,
+                        this.viewport_y,
+                        this.zoom,
+                        mouse_x,
+                        mouse_y,
+                        dy,
+                    ) {
+                        this.viewport_x = x;
+                        this.viewport_y = y;
+                        this.zoom = new_zoom;
+                        cx.notify();
+                    }
                 }))
                 .child(
                     canvas(
@@ -238,6 +295,7 @@ pub fn render(
                         move |bounds: Bounds<Pixels>, (), window, _cx| {
                             let ox = f32::from(bounds.origin.x);
                             let oy = f32::from(bounds.origin.y);
+                            canvas_origin.set((ox, oy));
                             for &(x1, y1, x2, y2) in &edge_paths {
                                 let sx1 = ox + vp_x + x1 * zoom;
                                 let sy1 = oy + vp_y + y1 * zoom;
@@ -245,7 +303,7 @@ pub fn render(
                                 let sy2 = oy + vp_y + y2 * zoom;
                                 let mid = (sx1 + sx2) / 2.0;
 
-                                let mut builder = PathBuilder::stroke(px((1.5 * zoom).max(1.0)));
+                                let mut builder = PathBuilder::stroke(px((1.5 * zoom).max(0.5)));
                                 builder.move_to(point(px(sx1), px(sy1)));
                                 builder.cubic_bezier_to(
                                     point(px(sx2), px(sy2)),
@@ -390,7 +448,7 @@ fn render_toolbar(
                 .cursor_pointer()
                 .hover(|s| s.bg(p.bg_primary))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.zoom = (this.zoom * 1.15).min(2.5);
+                    this.zoom = (this.zoom * BUTTON_ZOOM_STEP).min(MAX_ZOOM);
                     cx.notify();
                 }))
                 .child("+"),
@@ -410,7 +468,7 @@ fn render_toolbar(
                 .cursor_pointer()
                 .hover(|s| s.bg(p.bg_primary))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.zoom = (this.zoom / 1.15).max(0.25);
+                    this.zoom = (this.zoom / BUTTON_ZOOM_STEP).max(MIN_ZOOM);
                     cx.notify();
                 }))
                 .child("−"),
@@ -445,4 +503,43 @@ fn render_toolbar(
         )
         .child(div().flex_1())
         .child(delete_btn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_delta_scroll_is_ignored() {
+        assert_eq!(apply_cursor_zoom(120.0, 80.0, 1.0, 300.0, 200.0, 0.0), None);
+    }
+
+    #[test]
+    fn scroll_zoom_anchors_graph_point_under_cursor() {
+        let (vp_x, vp_y, zoom) = (50.0_f32, -30.0_f32, 1.2_f32);
+        let (mx, my) = (400.0_f32, 260.0_f32);
+        let gx_before = (mx - vp_x) / zoom;
+        let gy_before = (my - vp_y) / zoom;
+
+        let (nx, ny, nz) = apply_cursor_zoom(vp_x, vp_y, zoom, mx, my, 16.0).unwrap();
+        assert!((nz - zoom * SCROLL_ZOOM_IN).abs() < 1e-5);
+        assert!(((mx - nx) / nz - gx_before).abs() < 1e-4);
+        assert!(((my - ny) / nz - gy_before).abs() < 1e-4);
+
+        let (ox, oy, oz) = apply_cursor_zoom(nx, ny, nz, mx, my, -16.0).unwrap();
+        assert!(((mx - ox) / oz - gx_before).abs() < 1e-4);
+        assert!(((my - oy) / oz - gy_before).abs() < 1e-4);
+    }
+
+    #[test]
+    fn scroll_zoom_clamps_to_web_bounds() {
+        assert_eq!(
+            apply_cursor_zoom(0.0, 0.0, MIN_ZOOM, 100.0, 100.0, -16.0),
+            None
+        );
+        assert_eq!(
+            apply_cursor_zoom(0.0, 0.0, MAX_ZOOM, 100.0, 100.0, 16.0),
+            None
+        );
+    }
 }

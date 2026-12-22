@@ -1,6 +1,8 @@
 //! Core GPUI application entity owning `ichor::Model` and executing `Effect`s.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
@@ -45,6 +47,8 @@ pub struct TaskmanApp {
     pub viewport_x: f32,
     pub viewport_y: f32,
     pub zoom: f32,
+    /// Last painted canvas origin in window coordinates (updated by the canvas paint closure).
+    pub canvas_origin: Rc<Cell<(f32, f32)>>,
     pub pan_anchor: Option<(f32, f32, f32, f32)>,
     pub nav_open: bool,
     pub menu_open: bool,
@@ -66,6 +70,7 @@ impl TaskmanApp {
             viewport_x: 120.0,
             viewport_y: 120.0,
             zoom: 1.0,
+            canvas_origin: Rc::new(Cell::new((0.0, 88.0))),
             pan_anchor: None,
             nav_open: true,
             menu_open: false,
