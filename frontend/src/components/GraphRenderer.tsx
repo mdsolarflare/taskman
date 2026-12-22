@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Graph, GraphNode } from "../types/graph.ts";
-import { getLayoutBounds, LayoutEngine } from "../engine/layout.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Graph, GraphNode, LayoutResult } from "../types/graph.ts";
 import { instantToWall } from "./dateMath.ts";
 
 // ---------------------------------------------------------------------------
@@ -84,6 +83,7 @@ function readGraphColors(): GraphColors {
 
 interface GraphRendererProps {
   graph: Graph | null;
+  layout: LayoutResult | null;
   onNodeToggle: (nodeId: number, collapsed: boolean) => void;
   onNodeEdit?: (nodeId: number) => void;
   onDeleteNode?: (nodeId: number) => void;
@@ -159,31 +159,13 @@ function formatDeadline(iso: string, timeZone: string): string {
   return `📅 ${MONTHS_SHORT[wall.month0]} ${wall.day} ${time}`;
 }
 
-function computeLayout(graph: Graph): {
-  graph: Graph;
-  nodes: Map<number, { x: number; y: number; height: number }>;
-  edges: Array<{ from: number; to: number }>;
-  bounds: { width: number; height: number };
-} {
-  const engine = new LayoutEngine();
-  engine.setGraph(graph);
-  const result = engine.computeLayout();
-  const bounds = getLayoutBounds(result);
-
-  const nodes = new Map<number, { x: number; y: number; height: number }>();
-  for (const [id, node] of result.nodes) {
-    nodes.set(id, { x: node.x, y: node.y, height: node.height });
-  }
-
-  return { graph, nodes, edges: result.edges, bounds };
-}
-
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
 export default function GraphRenderer({
   graph,
+  layout,
   onNodeToggle,
   onNodeEdit,
   onDeleteNode,
@@ -212,13 +194,11 @@ export default function GraphRenderer({
     },
     [externalSelectedNodeId, onNodeSelect, setInternalSelectedNodeId],
   );
-  // Compute layout once when graph changes
-  const layout = useMemo(() => (!graph ? null : computeLayout(graph)), [graph]);
 
   // Respond to external center request (e.g. from navigation panel)
   useEffect(() => {
     if (centerTargetNodeId != null && svgRef.current && layout) {
-      const nodePos = layout.nodes.get(centerTargetNodeId);
+      const nodePos = layout.nodes[String(centerTargetNodeId)];
       if (nodePos) {
         const svg = svgRef.current;
         setViewport((v) => computeViewportForNode(svg, nodePos, v.zoom));
@@ -243,15 +223,21 @@ export default function GraphRenderer({
 
   // Center viewport on first root node at first load only
   useEffect(() => {
-    if (layout && svgRef.current && !hasCentered.current) {
+    if (
+      graph &&
+      layout &&
+      graph.root_ids.length > 0 &&
+      svgRef.current &&
+      !hasCentered.current
+    ) {
       hasCentered.current = true;
-      const firstRootId = layout.graph.root_ids[0];
-      const rootPos = layout.nodes.get(firstRootId);
+      const firstRootId = graph.root_ids[0];
+      const rootPos = layout.nodes[String(firstRootId)];
       if (rootPos && svgRef.current) {
         setViewport(computeViewportForNode(svgRef.current, rootPos, 1));
       }
     }
-  }, [layout]);
+  }, [graph, layout]);
 
   // -----------------------------------------------------------------------
   // Keyboard handler - Backspace / Delete triggers delete modal
@@ -400,8 +386,9 @@ export default function GraphRenderer({
       return;
     }
 
-    const targetId = selectedNodeId ?? layout.graph.root_ids[0];
-    const targetPos = layout.nodes.get(targetId);
+    const targetId = selectedNodeId ?? graph?.root_ids[0];
+    const targetPos =
+      targetId !== undefined ? layout.nodes[String(targetId)] : undefined;
     if (targetPos && svgRef.current) {
       setViewport(computeViewportForNode(svgRef.current, targetPos, 1));
     }
@@ -787,8 +774,8 @@ export default function GraphRenderer({
           )}
           {/* Edges */}
           {layout.edges.map(({ from, to }) => {
-            const fromPos = layout.nodes.get(from);
-            const toPos = layout.nodes.get(to);
+            const fromPos = layout.nodes[String(from)];
+            const toPos = layout.nodes[String(to)];
             if (!fromPos || !toPos) return null;
 
             const x1 = fromPos.x + NODE_WIDTH;
@@ -811,12 +798,13 @@ export default function GraphRenderer({
           })}
 
           {/* Nodes */}
-          {[...layout.nodes.entries()].map(([nodeId, nodePos]) => {
+          {Object.entries(layout.nodes).map(([nodeIdKey, nodePos]) => {
+            const nodeId = Number(nodeIdKey);
             const node = graph.nodes.find((n) => n.id === nodeId);
             if (!node) return null;
 
             const style = getNodeStyle(node);
-            const isCollapsed = node.collapsed ?? true;
+            const isCollapsed = node.collapsed ?? false;
             const hasChildren = node.subtask_ids && node.subtask_ids.length > 0;
             const height = nodePos.height;
 

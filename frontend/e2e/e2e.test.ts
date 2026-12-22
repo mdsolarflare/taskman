@@ -233,31 +233,24 @@ test("app boots, WASM ready, sample graph renders", async () => {
   }
 });
 
-test("sample graph persisted to localStorage matches the source file", async () => {
+test("sample graph renders without persisting unmodified sample", async () => {
   const { conn, close } = await startTestSession();
   try {
     await waitForApp(conn, { wasmReady: true });
 
-    const sampleFetch = (await conn.evaluate(
-      "fetch('./sample.yaml').then(r => r.text())",
-    )) as string;
+    const rootPresent = (await conn.evaluate(
+      `[...document.querySelectorAll('svg text')].some((t) => t.textContent?.includes('Rebuild Taskman'))`,
+    )) as boolean;
+    assert(rootPresent, "sample graph root node did not render");
 
-    // App persists the workspace to localStorage on a 1-second debounce -
-    // wait until the key shows up (up to 3s), then compare.
-    let fromStorage: string | null = null;
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      fromStorage = (await conn.evaluate(
-        "localStorage.getItem('taskman_workspace')",
-      )) as string | null;
-      if (fromStorage !== null) break;
-      await new Promise((r) => setTimeout(r, 250));
-    }
-
+    await new Promise((r) => setTimeout(r, 1200));
+    const fromStorage = (await conn.evaluate(
+      "localStorage.getItem('taskman_model')",
+    )) as string | null;
     assertEquals(
       fromStorage,
-      sampleFetch,
-      "localStorage workspace does not match /sample.yaml for a first-time visit",
+      null,
+      "unmodified sample should not persist to taskman_model on first visit",
     );
   } finally {
     await close();
@@ -588,19 +581,19 @@ test("calendar picker: create-node flow sets a deadline that persists", async ()
       5000,
     );
 
-    // The deadline must reach the persisted workspace (ISO UTC).
+    // The deadline must reach the persisted model JSON (ISO UTC).
     let stored = "";
     const deadline = Date.now() + 4000;
     while (Date.now() < deadline) {
       stored = (await conn.evaluate(
-        "localStorage.getItem('taskman_workspace') ?? ''",
+        "localStorage.getItem('taskman_model') ?? ''",
       )) as string;
       if (stored.includes("T14:30:00")) break;
       await new Promise((r) => setTimeout(r, 250));
     }
     assert(
       stored.includes("T14:30:00"),
-      "picked deadline did not reach the persisted workspace YAML",
+      "picked deadline did not reach the persisted taskman_model JSON",
     );
   } finally {
     await close();
@@ -827,7 +820,7 @@ test("display timezone: render shifts, stored data stays UTC", async () => {
     const deadline = Date.now() + 4000;
     while (Date.now() < deadline) {
       stored = (await conn.evaluate(
-        "localStorage.getItem('taskman_workspace') ?? ''",
+        "localStorage.getItem('taskman_model') ?? ''",
       )) as string;
       if (stored.includes("T14:30:00")) break;
       await new Promise((r) => setTimeout(r, 250));
@@ -972,9 +965,9 @@ test("display timezone: render shifts, stored data stays UTC", async () => {
       5000,
     );
 
-    // The stored workspace must not have moved.
+    // The stored model must not have moved.
     stored = (await conn.evaluate(
-      "localStorage.getItem('taskman_workspace') ?? ''",
+      "localStorage.getItem('taskman_model') ?? ''",
     )) as string;
     assert(
       stored.includes("T14:30:00"),

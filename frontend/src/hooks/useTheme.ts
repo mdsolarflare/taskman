@@ -105,7 +105,7 @@ export function readCurrentColors(): ColorMap {
  */
 let customStyleTag: HTMLStyleElement | null = null;
 
-function injectCustomStyle(colors: ColorMap): void {
+export function injectCustomStyle(colors: ColorMap): void {
   if (!customStyleTag) {
     customStyleTag = document.createElement("style");
     customStyleTag.id = "taskman-custom-theme";
@@ -120,14 +120,14 @@ function injectCustomStyle(colors: ColorMap): void {
   )}\n}`;
 }
 
-function removeCustomStyle(): void {
+export function removeCustomStyle(): void {
   if (customStyleTag) {
     customStyleTag.remove();
     customStyleTag = null;
   }
 }
 
-function applyThemeToDom(id: ThemeId | "custom"): void {
+export function applyThemeToDom(id: ThemeId | "custom"): void {
   document.documentElement.setAttribute("data-theme", id);
 }
 
