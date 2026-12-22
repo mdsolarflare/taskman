@@ -3013,6 +3013,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "ichor",
+ "jiff",
  "serde_json",
 ]
 

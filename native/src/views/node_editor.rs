@@ -17,7 +17,13 @@ pub fn render_overlays(
     let mut overlays = Vec::new();
 
     if let Some(ref editor) = app.editor {
-        overlays.push(render_editor_modal(editor, p, cx));
+        overlays.push(render_editor_modal(
+            editor,
+            app.model.display_time_zone.as_deref(),
+            app.model.now_epoch_ms,
+            p,
+            cx,
+        ));
     }
     if let Some(node_id) = app.deleting_node_id {
         let name = app
@@ -135,6 +141,8 @@ fn text_field(
 
 fn render_editor_modal(
     ed: &NodeEditorState,
+    display_time_zone: Option<&str>,
+    now_epoch_ms: Option<i64>,
     p: &Palette,
     cx: &mut Context<TaskmanApp>,
 ) -> AnyElement {
@@ -143,6 +151,22 @@ fn render_editor_modal(
     } else {
         "Edit Task"
     };
+    let deadline_preview = (!ed.deadline.trim().is_empty()).then(|| {
+        match crate::effects::format_deadline_display(&ed.deadline, display_time_zone, now_epoch_ms)
+        {
+            Some(formatted) => {
+                let tz_label = crate::effects::display_time_zone_label(display_time_zone);
+                div()
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .child(format!("Preview: {formatted} ({tz_label})"))
+            }
+            None => div()
+                .text_xs()
+                .text_color(p.semantic_overdue)
+                .child("Unrecognized ISO-8601 date/time (e.g. 2026-05-30 or 2026-05-30T23:59:59Z)"),
+        }
+    });
     let card = div()
         .id("editor-card")
         .w(px(420.0))
@@ -208,15 +232,22 @@ fn render_editor_modal(
             p,
             cx,
         ))
-        .child(text_field(
-            "field-deadline",
-            "Deadline (ISO-8601 UTC)",
-            "e.g. 2026-05-30T23:59:59Z",
-            ed,
-            EditorField::Deadline,
-            p,
-            cx,
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(text_field(
+                    "field-deadline",
+                    "Deadline (ISO-8601 UTC)",
+                    "e.g. 2026-05-30T23:59:59Z",
+                    ed,
+                    EditorField::Deadline,
+                    p,
+                    cx,
+                ))
+                .children(deadline_preview),
+        )
         .child(
             div()
                 .flex()

@@ -213,14 +213,28 @@ pub fn render(
             if let Some(dl) = deadline
                 && !dl.is_empty()
             {
-                card = card.child(
-                    div()
-                        .text_size(node_font)
-                        .line_height(node_line_h)
-                        .text_color(p.text_secondary)
-                        .truncate()
-                        .child(dl),
-                );
+                let dl_status = ichor::nav::deadline_status(Some(&dl), app.model.now_epoch_ms);
+                let dl_text = crate::effects::format_deadline_display(
+                    &dl,
+                    app.model.display_time_zone.as_deref(),
+                    app.model.now_epoch_ms,
+                )
+                .unwrap_or(dl);
+                let mut dl_el = div()
+                    .text_size(node_font)
+                    .line_height(node_line_h)
+                    .text_color(match dl_status {
+                        ichor::DeadlineStatus::Overdue | ichor::DeadlineStatus::Near => {
+                            p.semantic_overdue
+                        }
+                        ichor::DeadlineStatus::Ok => p.text_secondary,
+                    })
+                    .truncate()
+                    .child(dl_text);
+                if dl_status == ichor::DeadlineStatus::Near {
+                    dl_el = dl_el.opacity(0.7);
+                }
+                card = card.child(dl_el);
             }
 
             Some(card.into_any_element())

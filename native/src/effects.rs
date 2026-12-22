@@ -14,6 +14,44 @@ pub fn now_epoch_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+fn resolve_time_zone(display_time_zone: Option<&str>) -> jiff::tz::TimeZone {
+    if let Some(tz_name) = display_time_zone.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(tz) = jiff::tz::TimeZone::get(tz_name)
+    {
+        return tz;
+    }
+    jiff::tz::TimeZone::system()
+}
+
+/// Human-readable label for the active display timezone (IANA name or `"local"`).
+pub fn display_time_zone_label(display_time_zone: Option<&str>) -> String {
+    let tz = resolve_time_zone(display_time_zone);
+    tz.iana_name().unwrap_or("local").to_string()
+}
+
+/// Format an ISO-8601 deadline for display in `display_time_zone` (or OS local zone).
+///
+/// Returns `None` if `iso` cannot be parsed so callers can distinguish invalid input
+/// (e.g. inline editor validation) from valid dates.
+pub fn format_deadline_display(
+    iso: &str,
+    display_time_zone: Option<&str>,
+    now_epoch_ms: Option<i64>,
+) -> Option<String> {
+    let epoch_ms = ichor::nav::parse_iso_epoch_ms(iso)?;
+    let tz = resolve_time_zone(display_time_zone);
+    let offset_minutes =
+        jiff::Timestamp::from_millisecond(epoch_ms).map_or(0, |ts| tz.to_offset(ts).seconds() / 60);
+    let reference_year = now_epoch_ms
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map(|ts| i64::from(ts.to_zoned(tz).year()));
+    Some(ichor::nav::format_deadline(
+        iso,
+        offset_minutes,
+        reference_year,
+    ))
+}
+
 /// Resolve the OS-appropriate config directory for persisting `model.json`.
 pub fn state_file_path() -> Option<PathBuf> {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
@@ -82,4 +120,48 @@ pub fn default_dialog_dir() -> PathBuf {
         .or_else(|_| std::env::var("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_deadline_in_iana_zones_with_dst() {
+        let now_2026 = ichor::nav::parse_iso_epoch_ms("2026-06-15T12:00:00Z");
+
+        // Summer PDT (-07:00)
+        assert_eq!(
+            format_deadline_display(
+                "2026-07-01T20:00:00Z",
+                Some("America/Los_Angeles"),
+                now_2026
+            ),
+            Some("Due: Jul 1 13:00".to_string())
+        );
+        // Winter PST (-08:00)
+        assert_eq!(
+            format_deadline_display(
+                "2026-01-15T20:00:00Z",
+                Some("America/Los_Angeles"),
+                now_2026
+            ),
+            Some("Due: Jan 15 12:00".to_string())
+        );
+        // Half-hour zone (+05:30) crossing into next year
+        assert_eq!(
+            format_deadline_display("2026-12-31T20:00:00Z", Some("Asia/Kolkata"), now_2026),
+            Some("Due: Jan 1, 2027 01:30".to_string())
+        );
+        // Date-only preserves calendar date across negative offsets
+        assert_eq!(
+            format_deadline_display("2026-05-30", Some("America/Los_Angeles"), now_2026),
+            Some("Due: May 30".to_string())
+        );
+        // Invalid ISO returns None for inline editor validation
+        assert_eq!(
+            format_deadline_display("tomorrowish", Some("UTC"), now_2026),
+            None
+        );
+    }
 }
