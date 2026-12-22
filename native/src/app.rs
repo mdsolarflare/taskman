@@ -41,6 +41,7 @@ pub struct NodeEditorState {
 pub struct TaskmanApp {
     pub model: Model,
     pub active_path: Option<PathBuf>,
+    pub last_save_error: Option<String>,
     pub viewport_x: f32,
     pub viewport_y: f32,
     pub zoom: f32,
@@ -60,6 +61,7 @@ impl TaskmanApp {
         let mut app = Self {
             model: Model::default(),
             active_path: None,
+            last_save_error: None,
             viewport_x: 120.0,
             viewport_y: 120.0,
             zoom: 1.0,
@@ -109,6 +111,8 @@ impl TaskmanApp {
                 }
             }
             Effect::LoadSample => {
+                self.active_path = None;
+                self.last_save_error = None;
                 self.dispatch(
                     Event::LoadYaml {
                         yaml: SAMPLE_YAML.to_string(),
@@ -138,6 +142,7 @@ impl TaskmanApp {
                         Ok(yaml) => {
                             let file_name = display_file_name(&path);
                             app.active_path = Some(path);
+                            app.last_save_error = None;
                             app.has_centered = false;
                             app.dispatch(
                                 Event::LoadYaml {
@@ -177,9 +182,11 @@ impl TaskmanApp {
                         Ok(()) => {
                             let file_name = display_file_name(&path);
                             app.active_path = Some(path);
+                            app.last_save_error = None;
                             app.dispatch(Event::FileHandleAssociated { file_name }, cx);
                         }
                         Err(message) => {
+                            app.last_save_error = Some(message.clone());
                             app.dispatch(Event::FileSaveFailed { message }, cx);
                         }
                     });
@@ -187,14 +194,19 @@ impl TaskmanApp {
                 .detach();
             }
             Effect::WriteFile { yaml } => {
-                if let Some(ref path) = self.active_path
-                    && let Err(message) = atomic_write(path, &yaml)
-                {
-                    self.dispatch(Event::FileSaveFailed { message }, cx);
+                if let Some(ref path) = self.active_path {
+                    match atomic_write(path, &yaml) {
+                        Ok(()) => self.last_save_error = None,
+                        Err(message) => {
+                            self.last_save_error = Some(message.clone());
+                            self.dispatch(Event::FileSaveFailed { message }, cx);
+                        }
+                    }
                 }
             }
             Effect::ClearFileHandle => {
                 self.active_path = None;
+                self.last_save_error = None;
                 self.has_centered = false;
             }
         }
