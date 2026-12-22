@@ -94,4 +94,20 @@ mod tests {
         );
         assert_eq!(parsed["effects"].as_array().unwrap().len(), 0);
     }
+
+    #[test]
+    fn handle_json_rejects_malformed_subtask_ids() {
+        let out = handle_json(
+            "{}",
+            r#"{"type":"add_node","node":{"name":"Bad","subtask_ids":["not-an-int"]}}"#,
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(
+            parsed["model"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("Invalid event JSON")
+        );
+        assert!(parsed["effects"].as_array().unwrap().is_empty());
+    }
 }

@@ -17,7 +17,13 @@ pub fn render_overlays(
     let mut overlays = Vec::new();
 
     if let Some(ref editor) = app.editor {
-        overlays.push(render_editor_modal(editor, p, cx));
+        overlays.push(render_editor_modal(
+            editor,
+            app.model.display_time_zone.as_deref(),
+            app.model.now_epoch_ms,
+            p,
+            cx,
+        ));
     }
     if let Some(node_id) = app.deleting_node_id {
         let name = app
@@ -32,6 +38,19 @@ pub fn render_overlays(
     }
     if app.about_open {
         overlays.push(render_about_modal(p, cx));
+    }
+    if app.confirm_load_sample {
+        let file_label = app
+            .model
+            .file_name
+            .clone()
+            .or_else(|| {
+                app.active_path
+                    .as_deref()
+                    .map(crate::effects::display_file_name)
+            })
+            .unwrap_or_else(|| "the linked file".to_string());
+        overlays.push(render_load_sample_confirm_modal(file_label, p, cx));
     }
 
     overlays
@@ -122,6 +141,8 @@ fn text_field(
 
 fn render_editor_modal(
     ed: &NodeEditorState,
+    display_time_zone: Option<&str>,
+    now_epoch_ms: Option<i64>,
     p: &Palette,
     cx: &mut Context<TaskmanApp>,
 ) -> AnyElement {
@@ -130,6 +151,22 @@ fn render_editor_modal(
     } else {
         "Edit Task"
     };
+    let deadline_preview = (!ed.deadline.trim().is_empty()).then(|| {
+        match crate::effects::format_deadline_display(&ed.deadline, display_time_zone, now_epoch_ms)
+        {
+            Some(formatted) => {
+                let tz_label = crate::effects::display_time_zone_label(display_time_zone);
+                div()
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .child(format!("Preview: {formatted} ({tz_label})"))
+            }
+            None => div()
+                .text_xs()
+                .text_color(p.semantic_overdue)
+                .child("Unrecognized ISO-8601 date/time (e.g. 2026-05-30 or 2026-05-30T23:59:59Z)"),
+        }
+    });
     let card = div()
         .id("editor-card")
         .w(px(420.0))
@@ -195,15 +232,22 @@ fn render_editor_modal(
             p,
             cx,
         ))
-        .child(text_field(
-            "field-deadline",
-            "Deadline (ISO-8601 UTC)",
-            "e.g. 2026-05-30T23:59:59Z",
-            ed,
-            EditorField::Deadline,
-            p,
-            cx,
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(text_field(
+                    "field-deadline",
+                    "Deadline (ISO-8601 UTC)",
+                    "e.g. 2026-05-30T23:59:59Z",
+                    ed,
+                    EditorField::Deadline,
+                    p,
+                    cx,
+                ))
+                .children(deadline_preview),
+        )
         .child(
             div()
                 .flex()
@@ -543,6 +587,93 @@ fn render_about_modal(p: &Palette, cx: &mut Context<TaskmanApp>) -> AnyElement {
         card,
         |this, cx| {
             this.about_open = false;
+            cx.notify();
+        },
+        cx,
+    )
+}
+
+fn render_load_sample_confirm_modal(
+    file_label: String,
+    p: &Palette,
+    cx: &mut Context<TaskmanApp>,
+) -> AnyElement {
+    let card = div()
+        .id("load-sample-confirm-card")
+        .w(px(400.0))
+        .p(px(20.0))
+        .rounded(px(10.0))
+        .bg(p.bg_secondary)
+        .border_1()
+        .border_color(p.border_color)
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .on_click(cx.listener(|_, _, _, cx| {
+            cx.stop_propagation();
+        }))
+        .child(
+            div()
+                .text_base()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Load sample graph?"),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.text_secondary)
+                .child(format!(
+                    "Loading the sample will replace your current view and disconnect \"{file_label}\" from auto-save. Your file on disk will not be modified."
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .id("load-sample-cancel")
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(p.border_color)
+                        .text_xs()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.confirm_load_sample = false;
+                            cx.notify();
+                        }))
+                        .child("Cancel"),
+                )
+                .child(
+                    div()
+                        .id("load-sample-confirm")
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(p.accent)
+                        .text_color(gpui::white())
+                        .text_xs()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.confirm_load_sample = false;
+                            this.dispatch(Event::RequestLoadSample, cx);
+                        }))
+                        .child("Load Sample"),
+                ),
+        )
+        .into_any_element();
+
+    backdrop(
+        "load-sample-backdrop",
+        p,
+        card,
+        |this, cx| {
+            this.confirm_load_sample = false;
             cx.notify();
         },
         cx,

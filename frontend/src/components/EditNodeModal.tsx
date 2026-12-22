@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { GraphNode } from "../types/graph.ts";
 import DatePicker from "./DatePicker.tsx";
 import TimeZonePicker from "./TimeZonePicker.tsx";
@@ -185,7 +185,7 @@ export default function EditNodeModal({
   // Find node name by ID
   const findNode = (id: number) => allNodes.find((n) => n.id === id);
 
-  const handleSave = () => {
+  const handleSave = useCallback(() => {
     const trimmedName = form.name.trim();
     const updated: GraphNode = {
       ...node,
@@ -198,7 +198,7 @@ export default function EditNodeModal({
         form.subtask_ids.length > 0 ? [...form.subtask_ids] : undefined,
     };
     onSave(updated);
-  };
+  }, [form, node, isCreate, displayTimeZone, onSave]);
 
   const removeSubtask = (id: number) => {
     setForm((f) => ({
@@ -233,7 +233,7 @@ export default function EditNodeModal({
     };
     globalThis.addEventListener("keydown", handler);
     return () => globalThis.removeEventListener("keydown", handler);
-  }, [onCancel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [onCancel, handleSave]);
 
   const inputStyle: React.CSSProperties = {
     width: "100%",

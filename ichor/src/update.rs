@@ -58,7 +58,7 @@ fn migrate_and_hydrate(json: &str) -> Result<Model, String> {
     hydrated.loading = false;
     hydrated.error = None;
     // Always re-run graph invariants on load.
-    hydrated.graph = Graph::from_nodes(hydrated.graph.nodes);
+    hydrated.graph = Graph::try_from_nodes(hydrated.graph.nodes)?;
     if hydrated
         .selected_node_id
         .is_some_and(|id| hydrated.graph.get_node(id).is_none())
@@ -111,7 +111,7 @@ pub fn update(model: &mut Model, event: Event) -> Vec<Effect> {
                     model.file_name = None;
                 }
                 if is_sample {
-                    Vec::new()
+                    vec![Effect::ClearFileHandle]
                 } else {
                     persist_vec(model)
                 }
@@ -323,9 +323,26 @@ mod tests {
                 is_sample: true,
             },
         );
-        assert!(sample_fx.is_empty());
+        assert_eq!(sample_fx, vec![Effect::ClearFileHandle]);
         assert_eq!(model.graph.nodes.len(), 1);
         assert!(!model.loading);
+
+        // Failed sample load preserves existing file_name and emits no ClearFileHandle.
+        let mut linked = Model {
+            file_name: Some("tasks.yaml".into()),
+            ..Default::default()
+        };
+        let failed_sample_fx = update(
+            &mut linked,
+            Event::LoadYaml {
+                yaml: "nodes: [invalid".into(),
+                file_name: None,
+                is_sample: true,
+            },
+        );
+        assert!(failed_sample_fx.is_empty());
+        assert_eq!(linked.file_name.as_deref(), Some("tasks.yaml"));
+        assert!(linked.error.is_some());
 
         let user_fx = update(
             &mut model,

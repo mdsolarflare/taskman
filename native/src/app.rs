@@ -1,6 +1,8 @@
 //! Core GPUI application entity owning `ichor::Model` and executing `Effect`s.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
@@ -45,11 +47,14 @@ pub struct TaskmanApp {
     pub viewport_x: f32,
     pub viewport_y: f32,
     pub zoom: f32,
+    /// Last painted canvas origin in window coordinates (updated by the canvas paint closure).
+    pub canvas_origin: Rc<Cell<(f32, f32)>>,
     pub pan_anchor: Option<(f32, f32, f32, f32)>,
     pub nav_open: bool,
     pub menu_open: bool,
     pub theme_modal_open: bool,
     pub about_open: bool,
+    pub confirm_load_sample: bool,
     pub editor: Option<NodeEditorState>,
     pub deleting_node_id: Option<i64>,
     pub focus_handle: FocusHandle,
@@ -65,11 +70,13 @@ impl TaskmanApp {
             viewport_x: 120.0,
             viewport_y: 120.0,
             zoom: 1.0,
+            canvas_origin: Rc::new(Cell::new((0.0, 88.0))),
             pan_anchor: None,
             nav_open: true,
             menu_open: false,
             theme_modal_open: false,
             about_open: false,
+            confirm_load_sample: false,
             editor: None,
             deleting_node_id: None,
             focus_handle: cx.focus_handle(),
@@ -92,6 +99,17 @@ impl TaskmanApp {
         app
     }
 
+    /// Prompt before disconnecting a linked file; otherwise load the sample immediately.
+    pub fn request_load_sample(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        if self.active_path.is_some() || self.model.file_name.is_some() {
+            self.confirm_load_sample = true;
+            cx.notify();
+        } else {
+            self.dispatch(Event::RequestLoadSample, cx);
+        }
+    }
+
     /// Single mutation path: forwards `event` to `ichor::update()`, executes returned
     /// `Effect`s, and requests a redraw.
     pub fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -111,8 +129,7 @@ impl TaskmanApp {
                 }
             }
             Effect::LoadSample => {
-                self.active_path = None;
-                self.last_save_error = None;
+                // `ClearFileHandle` is emitted by `ichor::update` only after `LoadYaml` succeeds.
                 self.dispatch(
                     Event::LoadYaml {
                         yaml: SAMPLE_YAML.to_string(),
@@ -121,7 +138,6 @@ impl TaskmanApp {
                     },
                     cx,
                 );
-                self.has_centered = false;
             }
             Effect::OpenFileDialog => {
                 let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -351,6 +367,7 @@ impl TaskmanApp {
             self.menu_open = false;
             self.theme_modal_open = false;
             self.about_open = false;
+            self.confirm_load_sample = false;
             self.deleting_node_id = None;
             cx.notify();
             return;

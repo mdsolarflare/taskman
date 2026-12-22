@@ -48,6 +48,64 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + (doe as i64) - 719_468
 }
 
+const MONTHS_SHORT: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Howard Hinnant's days-since-Unix-epoch to `(year, month, day)` conversion.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + if m <= 2 { 1 } else { 0 }, m as u32, d as u32)
+}
+
+/// Format an ISO-8601 date or timestamp for display using a caller-supplied UTC offset.
+///
+/// Date-only strings (`YYYY-MM-DD`) preserve their calendar date without shifting by
+/// `offset_minutes` and omit `00:00`. The year is appended only when it differs from
+/// `reference_year`. Unparseable inputs are returned verbatim.
+pub fn format_deadline(iso: &str, offset_minutes: i32, reference_year: Option<i64>) -> String {
+    let trimmed = iso.trim();
+    let Some(epoch_ms) = parse_iso_epoch_ms(trimmed) else {
+        return iso.to_string();
+    };
+    let is_date_only = trimmed.len() == 10;
+
+    if is_date_only {
+        let (year, month, day) = civil_from_days(epoch_ms.div_euclid(86_400_000));
+        let mon = MONTHS_SHORT[(month - 1) as usize];
+        return if reference_year.is_some_and(|ry| ry != year) {
+            format!("Due: {mon} {day}, {year}")
+        } else {
+            format!("Due: {mon} {day}")
+        };
+    }
+
+    let Some(local_ms) = epoch_ms.checked_add(i64::from(offset_minutes) * 60_000) else {
+        return iso.to_string();
+    };
+    let local_secs = local_ms.div_euclid(1_000);
+    let days = local_secs.div_euclid(86_400);
+    let rem_secs = local_secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = rem_secs / 3_600;
+    let minute = (rem_secs % 3_600) / 60;
+    let mon = MONTHS_SHORT[(month - 1) as usize];
+
+    if reference_year.is_some_and(|ry| ry != year) {
+        format!("Due: {mon} {day}, {year} {hour:02}:{minute:02}")
+    } else {
+        format!("Due: {mon} {day} {hour:02}:{minute:02}")
+    }
+}
+
 fn parse_digits(s: &str) -> Option<u32> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -270,7 +328,7 @@ mod tests {
     #[test]
     fn builds_and_filters_nav_tree() {
         let now = parse_iso_epoch_ms("2026-05-10T00:00:00Z").unwrap();
-        let graph = Graph::from_nodes(vec![
+        let graph = Graph::try_from_nodes(vec![
             GraphNode {
                 id: 1,
                 name: "Root".into(),
@@ -290,7 +348,8 @@ mod tests {
                 done: Some(true),
                 ..Default::default()
             },
-        ]);
+        ])
+        .unwrap();
 
         let all = build_nav_tree(&graph, &NavFilter::default(), Some(now));
         assert_eq!(
@@ -310,5 +369,50 @@ mod tests {
         );
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].id, 2);
+    }
+
+    #[test]
+    fn civil_from_days_inverts_days_from_civil() {
+        for (y, m, d) in [
+            (1969, 12, 31),
+            (1970, 1, 1),
+            (2000, 2, 29),
+            (2024, 2, 29),
+            (2026, 5, 30),
+            (2026, 12, 31),
+        ] {
+            let days = days_from_civil(y, m, d);
+            assert_eq!(civil_from_days(days), (y, m, d));
+        }
+    }
+
+    #[test]
+    fn formats_deadlines_with_offset_and_smart_year() {
+        // Same year omits year.
+        assert_eq!(
+            format_deadline("2026-05-30T23:59:00Z", -420, Some(2026)),
+            "Due: May 30 16:59"
+        );
+        // Crossing midnight backwards into previous day.
+        assert_eq!(
+            format_deadline("2026-05-30T02:30:00Z", -420, Some(2026)),
+            "Due: May 29 19:30"
+        );
+        // Different year includes year.
+        assert_eq!(
+            format_deadline("2027-01-01T01:00:00Z", 330, Some(2026)),
+            "Due: Jan 1, 2027 06:30"
+        );
+        // Date-only preserves calendar date regardless of offset and omits 00:00.
+        assert_eq!(
+            format_deadline("2026-05-30", -480, Some(2026)),
+            "Due: May 30"
+        );
+        assert_eq!(
+            format_deadline("2027-05-30", -480, Some(2026)),
+            "Due: May 30, 2027"
+        );
+        // Unparseable string returned verbatim.
+        assert_eq!(format_deadline("not-a-date", 0, Some(2026)), "not-a-date");
     }
 }
