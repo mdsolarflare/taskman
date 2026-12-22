@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, App, AppContext, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div, px, svg,
+    Render, StatefulInteractiveElement, Styled, Window, div, px, rems, svg,
 };
 use ichor::Event;
 
@@ -20,21 +20,59 @@ struct SimpleTooltip {
 }
 
 impl Render for SimpleTooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // GPUI lays out tooltips with `AvailableSpace::min_size()`, so `max_w`
+        // alone measures text unwrapped and can clip past the box or bottom.
+        // Shape each line against a capped width and pass a definite width to
+        // every line child so measurement, wrapping, and painting agree.
+        let mut text_style = window.text_style();
+        text_style.font_size = rems(0.75).into();
+        let rem_size = window.rem_size();
+        let font_size = text_style.font_size.to_pixels(rem_size);
+        let line_height = text_style.line_height_in_pixels(rem_size);
+        let max_inner_w = px((f32::from(window.viewport_size().width) - 48.0).clamp(160.0, 480.0));
+
+        let mut content_w = px(0.0);
+        for raw_line in self.text.lines() {
+            if raw_line.is_empty() {
+                continue;
+            }
+            let run = text_style.to_run(raw_line.len());
+            if let Ok(lines) = window.text_system().shape_text(
+                raw_line.to_string().into(),
+                font_size,
+                &[run],
+                Some(max_inner_w),
+                None,
+            ) {
+                for line in lines {
+                    content_w = content_w.max(line.size(line_height).width);
+                }
+            }
+        }
+        let inner_w = if content_w > px(0.0) {
+            px(f32::from(content_w).ceil() + 4.0)
+        } else {
+            px(320.0)
+        };
+
         div()
             .flex()
             .flex_col()
             .gap(px(2.0))
             .px(px(8.0))
             .py(px(5.0))
-            .max_w(px(380.0))
             .bg(self.bg)
             .border_1()
             .border_color(self.border)
             .rounded(px(6.0))
             .text_xs()
             .text_color(self.fg)
-            .children(self.text.lines().map(|line| div().child(line.to_string())))
+            .children(
+                self.text
+                    .lines()
+                    .map(|line| div().w(inner_w).flex_shrink_0().child(line.to_string())),
+            )
     }
 }
 
