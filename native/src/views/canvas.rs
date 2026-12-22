@@ -189,16 +189,7 @@ pub fn render(
         .flex_1()
         .min_w(px(0.0))
         .h_full()
-        .child(render_toolbar(
-            p,
-            zoom,
-            vp_x,
-            vp_y,
-            selected,
-            first_root,
-            window_size,
-            cx,
-        ))
+        .child(render_toolbar(app, p, first_root, window_size, cx))
         .child(
             div()
                 .id("graph-canvas")
@@ -286,28 +277,110 @@ pub fn render(
         )
 }
 
-#[allow(clippy::too_many_arguments)]
+fn toolbar_divider(p: &Palette) -> AnyElement {
+    div()
+        .w(px(1.0))
+        .h(px(20.0))
+        .bg(p.border_color)
+        .mx(px(4.0))
+        .into_any_element()
+}
+
 fn render_toolbar(
+    app: &TaskmanApp,
     p: &Palette,
-    zoom: f32,
-    vp_x: f32,
-    vp_y: f32,
-    selected: Option<i64>,
     first_root: Option<i64>,
     window_size: (f32, f32),
     cx: &mut Context<TaskmanApp>,
 ) -> impl IntoElement {
+    let selected = app.model.selected_node_id;
+    let has_selection = selected.is_some();
+
+    let mut edit_btn = div()
+        .id("toolbar-edit")
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(4.0))
+        .text_xs()
+        .bg(if has_selection {
+            p.accent
+        } else {
+            gpui::transparent_black()
+        })
+        .text_color(if has_selection {
+            gpui::white()
+        } else {
+            p.text_primary
+        })
+        .opacity(if has_selection { 1.0 } else { 0.4 })
+        .child("Edit");
+
+    if let Some(sel_id) = selected {
+        edit_btn = edit_btn
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(node) = this.model.graph.get_node(sel_id).cloned() {
+                    this.open_edit_editor(&node, cx);
+                }
+            }));
+    }
+
+    let mut delete_btn = div()
+        .id("toolbar-delete")
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(4.0))
+        .text_xs()
+        .bg(if has_selection {
+            p.semantic_overdue
+        } else {
+            gpui::transparent_black()
+        })
+        .text_color(if has_selection {
+            gpui::white()
+        } else {
+            p.text_primary
+        })
+        .opacity(if has_selection { 1.0 } else { 0.4 })
+        .child("Delete");
+
+    if let Some(sel_id) = selected {
+        delete_btn = delete_btn
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.deleting_node_id = Some(sel_id);
+                cx.notify();
+            }));
+    }
+
     div()
         .h(px(40.0))
         .w_full()
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(4.0))
         .px(px(12.0))
         .bg(p.bg_secondary)
         .border_b_1()
         .border_color(p.border_color)
         .flex_shrink_0()
+        .child(
+            div()
+                .id("toolbar-add")
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(4.0))
+                .text_xs()
+                .bg(p.accent)
+                .text_color(gpui::white())
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_create_editor(selected, cx);
+                }))
+                .child("+ Add"),
+        )
+        .child(edit_btn)
+        .child(toolbar_divider(p))
         .child(
             div()
                 .id("zoom-in")
@@ -326,7 +399,7 @@ fn render_toolbar(
             div()
                 .text_xs()
                 .text_color(p.text_primary)
-                .child(format!("{}%", (zoom * 100.0).round() as i32)),
+                .child(format!("{}%", (app.zoom * 100.0).round() as i32)),
         )
         .child(
             div()
@@ -342,12 +415,13 @@ fn render_toolbar(
                 }))
                 .child("−"),
         )
-        .child(div().w(px(1.0)).h(px(18.0)).bg(p.border_color).mx(px(4.0)))
+        .child(toolbar_divider(p))
         .child(div().text_xs().text_color(p.text_secondary).child(format!(
-            "Pos: {}, {}",
-            vp_x.round() as i32,
-            vp_y.round() as i32
+            "Position: {}, {}",
+            app.viewport_x.round() as i32,
+            app.viewport_y.round() as i32
         )))
+        .child(toolbar_divider(p))
         .child(
             div()
                 .id("reset-view")
@@ -370,53 +444,5 @@ fn render_toolbar(
                 .child("Reset"),
         )
         .child(div().flex_1())
-        .children(selected.map(|sel_id| {
-            div()
-                .id("toolbar-edit")
-                .px(px(8.0))
-                .py(px(4.0))
-                .rounded(px(4.0))
-                .text_xs()
-                .bg(p.bg_primary)
-                .border_1()
-                .border_color(p.border_color)
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(node) = this.model.graph.get_node(sel_id).cloned() {
-                        this.open_edit_editor(&node, cx);
-                    }
-                }))
-                .child("Edit")
-        }))
-        .children(selected.map(|sel_id| {
-            div()
-                .id("toolbar-delete")
-                .px(px(8.0))
-                .py(px(4.0))
-                .rounded(px(4.0))
-                .text_xs()
-                .bg(p.semantic_overdue)
-                .text_color(gpui::white())
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.deleting_node_id = Some(sel_id);
-                    cx.notify();
-                }))
-                .child("Delete")
-        }))
-        .child(
-            div()
-                .id("toolbar-add")
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(4.0))
-                .text_xs()
-                .bg(p.accent)
-                .text_color(gpui::white())
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_create_editor(selected, cx);
-                }))
-                .child("+ Add"),
-        )
+        .child(delete_btn)
 }
