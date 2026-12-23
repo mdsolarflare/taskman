@@ -60,7 +60,7 @@ The file structure implicitly defines a **Directed Acyclic Graph (DAG)**:
 
 ## Graph Layout
 
-We use a modified **Reingold-Tilford** hierarchical tree layout algorithm ("Tidier Drawings of Trees," 1991) for deterministic, overlap-free rendering.
+We use a modified **Reingold-Tilford** hierarchical tree layout algorithm ("Tidier Drawings of Trees," 1981) for deterministic, overlap-free rendering.
 
 ### Orientation
 
@@ -73,9 +73,9 @@ We use a modified **Reingold-Tilford** hierarchical tree layout algorithm ("Tidi
   - Layout positioning ignores cycles (no infinite recursion)
   - Edge rendering shows all relationships (including cross-depth connections)
 
-2. **Single bottom-up walk**: Unlike the traditional two-pass approach, we directly modify preliminary positions during sibling shifts. This eliminates the need for `shift`/`change` bookkeeping fields because the second walk becomes a no-op.
+2. **Two-pass walk (`first_walk` + `apply_shifts`)**: Implemented in `ichor/src/layout.rs`, `first_walk` walks bottom-up to resolve sibling overlaps and record deferred `shift` offsets on subtrees, and `apply_shifts` walks top-down to propagate accumulated shifts into final Y positions.
 
-3. **Variable node heights**: Node height varies based on content (name, details, deadline fields). Sibling spacing uses actual node heights plus a minimum gap (16px) rather than uniform step sizes.
+3. **Variable node heights**: Node height varies based on content (name, details, deadline fields). Sibling spacing uses actual node heights plus a minimum gap (32px, `LayoutConfig::default().vertical_spacing`) rather than uniform step sizes.
 
 4. **Parent centering order**: Parents are centered on their children **after** sibling shifting completes. Centering before shifting produces stale parent positions when children move.
 

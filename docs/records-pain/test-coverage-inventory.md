@@ -1,21 +1,29 @@
 # Test Coverage Inventory
 
-Generated: 2026-06-04 | Updated: 2026-06-05 (Layout edge cases, useTheme logic, delete+create sequencing, concurrent mutations)
+Generated: 2026-06-04 | Updated: 2026-12-23 (refreshed on `main` @ `10f727a` after Deno→pnpm migration, PR #122 `ichor` Elm migration, and Batches 1–4)
 
 ## Summary
 
 | Module | File | Count | What it covers |
 |--------|------|-------|----------------|
-| **Rust Graph Logic** | `ichor/src/graph/mod.rs` | 47 tests | CRUD operations, YAML parsing edge cases, GraphBuilder conversion, adjacency invariants, delete+create sequencing, concurrent mutations |
-| **Layout Engine** | `frontend/src/engine/__tests__/layout.test.ts` | 21 tests | Tree layout algorithm - positioning, spacing, overlap avoidance, empty graph, mixed collapse states, DAG shared children, re-computation |
-| **useAutoSave Hook** | `frontend/src/hooks/__tests__/useAutoSave.test.ts` | 8 tests | Pure helper `deriveBaseStatus()` only (all 8 boolean input combos) |
+| **ichor Graph** | `ichor/src/graph.rs` | 29 tests | DAG invariants, CRUD, cycle/blank-name/overflow guards, adjacency/root sorting, JSON/YAML roundtrip |
+| **ichor Layout** | `ichor/src/layout.rs` | 17 tests | Reingold-Tilford left-to-right layout, diamond/shared-child handling, collapse hiding, variable height, node width clamping |
+| **ichor Nav** | `ichor/src/nav.rs` | 5 tests | Nav tree building/filtering, deadline classification, ISO parsing, civil date math, offset formatting |
+| **ichor Update** | `ichor/src/update.rs` | 11 tests | Elm state transitions, persistence/write effects, hydrate/error handling, theme invariants, `#41` root remap, `EdgeArrowStyle` |
+| **ichor WASM** | `ichor/src/wasm.rs` | 3 tests | JSON boundary (`handle_json`), malformed input/event handling |
+| **Native GPUI** | `native/src/` (`effects.rs`, `views/canvas.rs`) | 7 tests | IANA DST deadline formatting, scroll zoom, pan drag gating, arrowhead geometry & tangent fallback |
+| **dateMath** | `frontend/src/components/__tests__/dateMath.test.ts` | 28 tests | `datetime-local` parsing/formatting, month grid padding/leap days, IANA/DST wall-instant conversion, digit clamping |
+| **useAutoSave Helpers** | `frontend/src/hooks/__tests__/useAutoSave.test.ts` | 13 tests | Pure helpers in `autoSaveHelpers.ts`: `deriveBaseStatus()` (8) and `deriveAutoSaveDiagnosis()` (5) |
 | **useTheme Logic** | `frontend/src/hooks/__tests__/useTheme.test.ts` | 13 tests | Theme configuration constants, data integrity, `getThemeLabel` pure function, cycling order |
+| **Browser E2E** | `frontend/e2e/e2e.test.ts` | 14 tests | Static server security, WASM boot, sample persistence, SW precache/offline, themes, date/time/TZ pickers, modals/Escape/shortcuts, edge arrow styles |
 
-**Total: 89 tests across 4 files.**
+**Total: 126 unit tests** (65 `ichor`, 7 `native`, 54 frontend) + **14 E2E tests** (via `node --test`).
+
+> **Note (2026-12-23):** The per-test tables immediately below for `ichor/src/graph/mod.rs` (47 tests) and `frontend/src/engine/__tests__/layout.test.ts` (21 tests) are retained as the 2026-06-05 historical snapshot. PR #122 consolidated those modules into `ichor/src/{graph,layout,nav,update,wasm}.rs` and removed the TypeScript layout engine.
 
 ---
 
-## Rust Graph Logic (`ichor/src/graph/mod.rs`) - 47 Tests
+## Rust Graph Logic (`ichor/src/graph/mod.rs` — historical 2026-06-05 snapshot) - 47 Tests
 
 ### Delete (8 tests)
 
@@ -113,7 +121,7 @@ Compound operations that verify graph integrity after delete followed by create:
 
 ---
 
-## Layout Engine (`frontend/src/engine/__tests__/layout.test.ts`) - 21 Tests
+## Layout Engine (`frontend/src/engine/__tests__/layout.test.ts` — historical 2026-06-05 snapshot) - 21 Tests
 
 | # | Test Name | What it verifies |
 |---|-----------|-----------------|
@@ -141,9 +149,25 @@ Compound operations that verify graph integrity after delete followed by create:
 
 ---
 
-## useAutoSave Hook (`frontend/src/hooks/__tests__/useAutoSave.test.ts`) - 8 Tests
+## dateMath Helpers (`frontend/src/components/__tests__/dateMath.test.ts`) - 28 Tests
 
-All test `deriveBaseStatus(supported, enabled, hasHandle)` - a pure state machine function:
+Covers pure deadline/calendar/timezone math (no DOM or React runtime required):
+
+- `parseDateTimeLocal` (4 tests): valid input, year boundaries, empty/malformed rejection, impossible date/time rejection.
+- `formatDateTimeLocal` & roundtrip (2 tests): zero-padding and format ∘ parse identity.
+- `mergeTime` (3 tests): replace time, empty time → midnight, missing date no-op.
+- `daysInMonth` & `monthGridCells` (6 tests): leap/non-leap Februaries, Sunday 4-week month, leading/trailing padding, year boundaries, leap day containment.
+- `instantToWall` & `wallToInstant` (8 tests): UTC, standard/DST offsets, half-hour and +14 date rollover, invalid input rejection, roundtrips, spring-forward snapping, fall-back disambiguation, post-transition mapping.
+- `sanitizeDigits` (2 tests): strips non-digits, clamps range.
+- `zoneOffsetMinutes` (3 tests): east-positive offsets, DST sensitivity, invalid-zone tolerance.
+
+---
+
+## useAutoSave Helpers (`frontend/src/hooks/__tests__/useAutoSave.test.ts`) - 13 Tests
+
+Imports pure, React-free helpers from `frontend/src/hooks/autoSaveHelpers.ts` (split out in PR #128 so `node --test` runs without React):
+
+### `deriveBaseStatus(supported, enabled, hasHandle)` (8 tests)
 
 | # | Test Name | Inputs → Expected Output |
 |---|-----------|------------------------|
@@ -156,7 +180,17 @@ All test `deriveBaseStatus(supported, enabled, hasHandle)` - a pure state machin
 | 7 | `disabled when enabled=false and no handle` | `(true, false, false) → "disabled"` |
 | 8 | `unsupported when enabled=true, handle=false` | `(false, true, false) → "unsupported"` |
 
-**Not tested (documented as impossible in Deno):** React hook lifecycle, IndexedDB persistence, File System Access API, permission flow, debounce timing, download fallback, localStorage helpers. The file includes a manual testing checklist for these.
+### `deriveAutoSaveDiagnosis(isSecureContext, hasSavePicker, hasOpenPicker, isChromiumLike)` (5 tests)
+
+| # | Test Name | What it verifies |
+|---|-----------|-----------------|
+| 9 | `pickers present → ok, regardless of context` | Returns `reason: "ok"`, `supported: true`, empty `remediation` when either picker exists |
+| 10 | `insecure context when no pickers` | Returns `reason: "insecure-context"` with remediation mentioning secure context |
+| 11 | `secure + no pickers + Chromium → flags-or-version` | Returns `reason: "flags-or-version"` with `chrome://flags` hint |
+| 12 | `secure + no pickers + non-Chromium → browser-unsupported` | Returns `reason: "browser-unsupported"` with download fallback hint |
+| 13 | `insecure context outranks browser family` | Reports `insecure-context` before `browser-unsupported` |
+
+**Not tested in Node (`node --test`):** React hook lifecycle, IndexedDB persistence, File System Access API, permission flow, debounce timing, download fallback, localStorage helpers. The file includes a manual testing checklist for these.
 
 ---
 
@@ -182,9 +216,9 @@ Constants and pure-function logic. `getThemeLabel` was moved from the React hook
 
 ---
 
-## Coverage Gaps (Updated)
+## Coverage Gaps (Updated 2026-12-23)
 
-The following React components have zero test coverage. Testing them would require JSDOM + react-testing-library in Deno (WE CAN REVISIT THIS NOW THAT WE ARE ON PNPM) non-trivial setup per the ROADMAP:
+The following React components have zero isolated unit test coverage (several flows are exercised via browser E2E tests in `frontend/e2e/e2e.test.ts`). Unit-testing them in isolation would require JSDOM + react-testing-library under pnpm/Node:
 
 - `GraphRenderer`
 - `EditNodeModal`
@@ -194,27 +228,27 @@ The following React components have zero test coverage. Testing them would requi
 
 ### No Tests At All (Other)
 
-- **WASM bridge** - nothing tests the Rust ↔ TypeScript communication layer. The `#[wasm_bindgen]` functions (`build_graph_from_yaml`, `graph_to_yaml`, `add_node`, `delete_node`) are tested through Rust internals but not across the actual WASM boundary.
-- **Integration / end-to-end flows** - no tests for YAML→graph→layout→render pipeline or user interaction sequences. *(Partially resolved 2026-09-25: `frontend/e2e/` now runs 3 CDP-driven headless-Edge tests covering boot, WASM graph render, localStorage persistence, SW precache, and offline reload. User interaction sequences remain untested.)*
-- **useAutoSave hook lifecycle** - only the pure `deriveBaseStatus()` helper is tested; actual React hook behavior (effects, debouncing, IndexedDB) is untested.
+- **WASM bridge (`#[wasm_bindgen]`)** - `ichor/src/wasm.rs` unit-tests `handle_json` directly (3 tests), and E2E tests boot the compiled `.wasm` bundle in Chromium, but there is no standalone `wasm-bindgen-test` suite.
+- **useAutoSave hook lifecycle** - pure helpers in `autoSaveHelpers.ts` are unit-tested (13 tests); actual React hook behavior (effects, debouncing, IndexedDB, permission prompts) is untested.
+- **Native GPUI interactive UI** - pure helpers (`effects.rs`, `views/canvas.rs`) have 7 unit tests; window rendering and OS titlebar/mouse interactions are manually verified on Windows.
 
 ### Deferred Until Infrastructure Investment
 
 The following areas are intentionally deferred. Each requires new tooling or test harnesses that don't exist in the project today:
 
 | Area | What's needed | Effort |
-|------|---------------|-------|
-| **React components** (`GraphRenderer`, `EditNodeModal`, `DeleteNodeDialog`, `NavigationPanel`, `ThemeModal`) | JSDOM + react-testing-library configured for Deno. Non-trivial setup - ROADMAP says "deferred." | High |
-| **WASM bridge** (`#[wasm_bindgen]` boundary) | `wasm-bindgen-test` crate + separate test harness to verify Rust→JS interop, not just Rust internals. | Medium-High |
-| **useAutoSave hook lifecycle** | DOM mocks for IndexedDB, File System Access API, and debounce timing. Can't run in Deno without these. | Medium |
-| **Integration / E2E flows** | Playwright or similar to test YAML→graph→layout→render pipeline and user interaction sequences. | High |
+|------|---------------|--------|
+| **React components** (`GraphRenderer`, `EditNodeModal`, `DeleteNodeDialog`, `NavigationPanel`, `ThemeModal`) | JSDOM + react-testing-library under pnpm/Node. Non-trivial setup - ROADMAP says "deferred." | High |
+| **WASM bridge** (`#[wasm_bindgen]` boundary) | `wasm-bindgen-test` crate + separate test harness to verify Rust→JS interop directly. | Medium-High |
+| **useAutoSave hook lifecycle** | DOM mocks for IndexedDB, File System Access API, and debounce timing in Node (`node --test`). | Medium |
 
 ### Partial Coverage
 
-- **useTheme hook lifecycle** - `getThemeLabel` and constants are now tested; the actual React hook (localStorage read/write, theme switching via DOM effects) is untested but requires JSDOM to exercise.
+- **useTheme hook lifecycle** - `getThemeLabel` and constants are tested; the actual React hook (`data-theme` DOM updates, custom CSS injection) is exercised in E2E tests rather than isolated JSDOM unit tests.
 
 ### Now Covered (was previously a gap)
 
+- ~~**Integration / E2E flows**~~ - **Resolved (2026-12-23):** `frontend/e2e/e2e.test.ts` runs **14 CDP-driven browser tests** covering static server security (`400`/`403`/fallback), WASM boot, unmodified sample persistence, service worker precache & offline reload, custom theme editor & `color-scheme`, calendar/time/display-timezone pickers & mutual exclusion, modal/menu `Escape` dismissal, root-delete guard, shortcut gating, empty-graph grid, and edge arrow style persistence.
 - ~~**YAML parsing edge cases**~~ - now 12 tests covering error handling (empty string, missing key, malformed, empty list, missing required field), data integrity (duplicate IDs, nonexistent subtask refs, large lists), and GraphBuilder conversion invariants.
 - ~~**Create: done/collapsed fields**~~ - now tested on create path.
 - ~~**Create: adjacency map updates**~~ - now asserted for both parent→child and new node's own adjacency entry.

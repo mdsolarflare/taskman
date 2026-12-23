@@ -37,7 +37,7 @@ export function deriveAutoSaveDiagnosis(
       reason: "insecure-context",
       remediation:
         "Auto-save needs a secure context - open the app at http://localhost:<port> " +
-        "(localhost counts as secure; 127.0.0.1 and LAN-IP hosts do not) or serve over https.",
+        "(loopback hosts such as localhost and 127.0.0.1 count as secure; LAN-IP hosts do not) or serve over https.",
     };
   }
   if (isChromiumLike) {
