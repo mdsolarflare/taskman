@@ -3,17 +3,10 @@
  * Run from frontend: node e2e/test_server.ts
  */
 
+import { fileURLToPath } from "node:url";
 import { serveStaticDir } from "./serve.ts";
 
-function toWindowsPath(p: string): string {
-  const m = p.match(/^\/([c-z])\/(.*)/i);
-  if (m) return `${m[1].toUpperCase()}:${m[2].replace(/\//g, "\\")}`;
-  const w = p.match(/^\/([a-z]):\/(.*)/i);
-  if (w) return `${w[1].toUpperCase()}:\\${w[2].replace(/\//g, "\\")}`;
-  return p;
-}
-
-const PUBLIC = toWindowsPath(new URL("../public/", import.meta.url).pathname);
+const PUBLIC = fileURLToPath(new URL("../public/", import.meta.url));
 
 const server = serveStaticDir(PUBLIC);
 console.log("rootUrl:", server.rootUrl.pathname);

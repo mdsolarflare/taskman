@@ -14,6 +14,8 @@
 import { createServer, type Server } from "node:http";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
+import { extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const MIME: Record<string, string> = {
   ".html": "text/html",
@@ -28,6 +30,27 @@ const MIME: Record<string, string> = {
   ".wasm": "application/wasm",
 };
 
+/**
+ * Normalize an incoming root directory path into a platform-native absolute
+ * path. On Windows, converts MSYS (`/c/Users/...`) and `URL.pathname`
+ * (`/C:/Users/...`) forms with a proper slash after the drive colon.
+ */
+export function normalizeRootPath(rootDir: string): string {
+  let p = rootDir;
+  if (process.platform === "win32") {
+    const msys = p.match(/^\/([a-z])(?:\/(.*))?$/i);
+    if (msys) {
+      p = `${msys[1].toUpperCase()}:/${msys[2] ?? ""}`;
+    } else {
+      const urlDrive = p.match(/^\/([a-z]):\/(.*)/i);
+      if (urlDrive) {
+        p = `${urlDrive[1].toUpperCase()}:/${urlDrive[2]}`;
+      }
+    }
+  }
+  return resolve(p);
+}
+
 export interface StaticServer {
   url: string;
   close(): Promise<void>;
@@ -41,23 +64,10 @@ export function serveStaticDir(
   rootDir: string,
   opts: { port?: number; onError?: (err: Error) => void } = {},
 ): StaticServer {
-  // Convert incoming path forms to a Windows-native absolute path. Accepts
-  // POSIX-style (/c/Users/...), forward-slash Windows (C:/Users/...), or
-  // backslash Windows paths.
-  let rootPath = rootDir;
-  if (rootPath.startsWith("/")) {
-    // "/c/Users/..." → "C:\Users\..."
-    const match = rootPath.match(/^\/([c-z])\/(.*)/i);
-    if (match) {
-      rootPath = `${match[1].toUpperCase()}:${match[2].replace(/\//g, "\\")}`;
-    } else {
-      rootPath = rootPath.replace(/\//g, "\\");
-    }
-  }
-  // Normalize to forward slashes, collapse duplicates, strip trailing slash
-  rootPath = rootPath.replace(/[\\/]+/g, "/").replace(/\/+$/, "");
-
-  const root = new URL(`file:///${rootPath}/`);
+  const rootPath = normalizeRootPath(rootDir);
+  const root = pathToFileURL(
+    rootPath.endsWith(sep) ? rootPath : rootPath + sep,
+  );
 
   let closed = false;
   let offline = false;
@@ -82,31 +92,48 @@ export function serveStaticDir(
 
       const u = new URL(req.url ?? "/", "http://127.0.0.1/");
       const rawPath = u.pathname;
-      // Decode percent-escapes and strip leading slashes, then join via
-      // plain string concatenation - never `new URL(rel, root)`: on Windows
-      // any rel starting with "/" resolves against the file:// origin and
-      // discards the base directory, so every stat fails and the SPA
-      // fallback serves index.html for real files.
-      const relPath = decodeURIComponent(rawPath).replace(/^\/+/, "");
-      if (relPath.includes("..")) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(rawPath);
+      } catch {
+        res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+        res.end("Bad Request");
+        return;
+      }
+      if (decoded.includes("\0")) {
+        res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+        res.end("Bad Request");
+        return;
+      }
+
+      // Join via plain string concatenation - never `new URL(rel, root)`: on
+      // Windows any rel starting with "/" resolves against the file:// origin
+      // and discards the base directory. Then resolve and confirm containment
+      // inside `rootPath` so filenames containing ".." (e.g. "v1..2.txt") stay
+      // valid while traversal attempts are rejected with 403.
+      const relPath = decoded.replace(/^\/+/, "");
+      const base = rootPath.endsWith(sep) ? rootPath : rootPath + sep;
+      const fsPath = resolve(
+        relPath === "" ? `${base}index.html` : `${base}${relPath}`,
+      );
+      const rel = relative(rootPath, fsPath);
+      if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
         res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
         res.end("Forbidden");
         return;
       }
-      const fsPath =
-        relPath === "" ? `${rootPath}/index.html` : `${rootPath}/${relPath}`;
 
       const st = await stat(fsPath).catch(() => null);
-      const ext = fsPath.slice(fsPath.lastIndexOf(".")).toLowerCase();
-      const contentType = MIME[ext] ?? "application/octet-stream";
+      const contentType =
+        MIME[extname(fsPath).toLowerCase()] ?? "application/octet-stream";
 
-      if (!st?.isFile) {
+      if (!st?.isFile()) {
         if (rawPath === "/favicon.ico") {
           res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
           res.end("Not Found");
         } else {
           // SPA fallback - serve index.html.
-          const body = await readFile(`${rootPath}/index.html`, "utf8").catch(
+          const body = await readFile(`${base}index.html`, "utf8").catch(
             () => "Not Found",
           );
           res.writeHead(200, {
