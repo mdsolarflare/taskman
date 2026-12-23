@@ -230,6 +230,7 @@ impl TaskmanApp {
 
     pub fn open_create_editor(&mut self, parent_id: Option<i64>, cx: &mut Context<Self>) {
         self.menu_open = false;
+        self.pan_anchor = None;
         self.editor = Some(NodeEditorState {
             is_create: true,
             node_id: None,
@@ -247,6 +248,7 @@ impl TaskmanApp {
 
     pub fn open_edit_editor(&mut self, node: &GraphNode, cx: &mut Context<Self>) {
         self.menu_open = false;
+        self.pan_anchor = None;
         self.editor = Some(NodeEditorState {
             is_create: false,
             node_id: Some(node.id),

@@ -47,6 +47,21 @@ fn apply_cursor_zoom(
     Some((x, y, new_zoom))
 }
 
+/// Compute new `(viewport_x, viewport_y)` while panning, or `None` if the left
+/// mouse button is no longer held (signaling the caller to clear `pan_anchor`).
+fn apply_pan_move(
+    anchor: (f32, f32, f32, f32),
+    mouse_x: f32,
+    mouse_y: f32,
+    is_dragging: bool,
+) -> Option<(f32, f32)> {
+    if !is_dragging {
+        return None;
+    }
+    let (start_x, start_y, base_vx, base_vy) = anchor;
+    Some((base_vx + (mouse_x - start_x), base_vy + (mouse_y - start_y)))
+}
+
 pub fn render(
     app: &TaskmanApp,
     layout: &LayoutResult,
@@ -271,9 +286,21 @@ pub fn render(
                     }),
                 )
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                    if let Some((start_x, start_y, base_vx, base_vy)) = this.pan_anchor {
-                        this.viewport_x = base_vx + (f32::from(event.position.x) - start_x);
-                        this.viewport_y = base_vy + (f32::from(event.position.y) - start_y);
+                    if let Some(anchor) = this.pan_anchor {
+                        match apply_pan_move(
+                            anchor,
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            event.dragging(),
+                        ) {
+                            Some((vx, vy)) => {
+                                this.viewport_x = vx;
+                                this.viewport_y = vy;
+                            }
+                            None => {
+                                this.pan_anchor = None;
+                            }
+                        }
                         cx.notify();
                     }
                 }))
@@ -554,6 +581,16 @@ mod tests {
         assert_eq!(
             apply_cursor_zoom(0.0, 0.0, MAX_ZOOM, 100.0, 100.0, 16.0),
             None
+        );
+    }
+
+    #[test]
+    fn pan_move_requires_left_button_drag() {
+        let anchor = (100.0, 200.0, 10.0, -20.0);
+        assert_eq!(apply_pan_move(anchor, 150.0, 240.0, false), None);
+        assert_eq!(
+            apply_pan_move(anchor, 150.0, 240.0, true),
+            Some((60.0, 20.0))
         );
     }
 }
