@@ -332,8 +332,11 @@ export default function EditNodeModal({
 
         {/* Name */}
         <div style={{ marginBottom: 16 }}>
-          <label style={labelStyle}>Name</label>
+          <label htmlFor="edit-node-name" style={labelStyle}>
+            Name
+          </label>
           <input
+            id="edit-node-name"
             type="text"
             value={form.name}
             maxLength={128}
@@ -346,8 +349,11 @@ export default function EditNodeModal({
 
         {/* Details */}
         <div style={{ marginBottom: 16 }}>
-          <label style={labelStyle}>Details</label>
+          <label htmlFor="edit-node-details" style={labelStyle}>
+            Details
+          </label>
           <textarea
+            id="edit-node-details"
             value={form.details}
             maxLength={1024}
             rows={3}
@@ -362,8 +368,14 @@ export default function EditNodeModal({
 
         {/* Deadline */}
         <div style={{ marginBottom: 16 }}>
-          <label style={labelStyle}>Deadline</label>
-          <div style={{ display: "flex", gap: 8 }}>
+          <span id="edit-node-deadline-label" style={labelStyle}>
+            Deadline
+          </span>
+          <div
+            role="group"
+            aria-labelledby="edit-node-deadline-label"
+            style={{ display: "flex", gap: 8 }}
+          >
             <DatePicker
               value={form.deadline}
               onChange={(deadline) => setForm((f) => ({ ...f, deadline }))}
@@ -389,7 +401,11 @@ export default function EditNodeModal({
           }}
         >
           <button
+            id="edit-node-important"
             type="button"
+            role="switch"
+            aria-checked={form.important}
+            aria-label="Important"
             onClick={() => setForm((f) => ({ ...f, important: !f.important }))}
             style={{
               width: 44,
@@ -417,7 +433,12 @@ export default function EditNodeModal({
               }}
             />
           </button>
-          <span style={{ fontSize: 13, color: colors.text }}>Important</span>
+          <label
+            htmlFor="edit-node-important"
+            style={{ fontSize: 13, color: colors.text, cursor: "pointer" }}
+          >
+            Important
+          </label>
         </div>
 
         {/* Done toggle */}
@@ -430,7 +451,11 @@ export default function EditNodeModal({
           }}
         >
           <button
+            id="edit-node-done"
             type="button"
+            role="switch"
+            aria-checked={form.done}
+            aria-label="Done"
             onClick={() => setForm((f) => ({ ...f, done: !f.done }))}
             style={{
               width: 44,
@@ -458,12 +483,19 @@ export default function EditNodeModal({
               }}
             />
           </button>
-          <span style={{ fontSize: 13, color: colors.text }}>Done</span>
+          <label
+            htmlFor="edit-node-done"
+            style={{ fontSize: 13, color: colors.text, cursor: "pointer" }}
+          >
+            Done
+          </label>
         </div>
 
         {/* Subtasks */}
         <div style={{ marginBottom: 20 }}>
-          <label style={labelStyle}>Subtasks</label>
+          <label htmlFor="edit-node-add-subtask" style={labelStyle}>
+            Subtasks
+          </label>
 
           {/* Current chips */}
           {form.subtask_ids.length > 0 && (
@@ -519,6 +551,7 @@ export default function EditNodeModal({
           {/* Add dropdown */}
           <div style={{ position: "relative" }}>
             <button
+              id="edit-node-add-subtask"
               type="button"
               onClick={(e) => {
                 e.stopPropagation();

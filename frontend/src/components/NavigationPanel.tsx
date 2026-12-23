@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Graph, NavEntry, NavFilter } from "../types/graph.ts";
 
 // ---------------------------------------------------------------------------
@@ -41,7 +41,10 @@ export default function NavigationPanel({
   colors,
 }: NavigationPanelProps) {
   const nodeRefs = useRef<Record<number, HTMLButtonElement | null>>({});
-  const listRef = useRef<HTMLDivElement>(null);
+  const nodeMap = useMemo(
+    () => new Map(graph.nodes.map((n) => [n.id, n])),
+    [graph.nodes],
+  );
 
   // Scroll selected item into view when selection changes
   useEffect(() => {
@@ -160,6 +163,8 @@ export default function NavigationPanel({
             <button
               type="button"
               onClick={() => setSearchText("")}
+              aria-label="Clear search"
+              title="Clear search"
               style={{
                 position: "absolute",
                 right: 4,
@@ -212,7 +217,6 @@ export default function NavigationPanel({
 
       {/* Node list */}
       <div
-        ref={listRef}
         style={{
           flex: 1,
           overflowY: "auto",
@@ -221,7 +225,7 @@ export default function NavigationPanel({
         }}
       >
         {navEntries.map(({ id, depth, deadline_status: deadlineStatus }) => {
-          const node = graph.nodes.find((n) => n.id === id);
+          const node = nodeMap.get(id);
           if (!node) return null;
           const isSelected = selectedNodeId === node.id;
           const baseIndent = BASE_PADDING + depth * DEPTH_INDENT;

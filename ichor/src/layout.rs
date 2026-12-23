@@ -78,9 +78,10 @@ struct RtState {
     shift: f64,
 }
 
-fn estimate_node_width(node: &GraphNode) -> f64 {
+fn estimate_node_width(node: &GraphNode, horizontal_spacing: f64) -> f64 {
     let name_w = (node.name.chars().count() as f64) * 8.0;
-    (name_w + 32.0).max(200.0)
+    let max_w = (horizontal_spacing - 32.0).max(200.0);
+    (name_w + 32.0).clamp(200.0, max_w)
 }
 
 fn estimate_node_height(node: &GraphNode) -> f64 {
@@ -308,7 +309,7 @@ pub fn compute_layout(graph: &Graph, config: &LayoutConfig) -> LayoutResult {
                     id: node_id,
                     x: (r.depth as f64) * config.horizontal_spacing,
                     y: r.prelim,
-                    width: estimate_node_width(node),
+                    width: estimate_node_width(node, config.horizontal_spacing),
                     height: estimate_node_height(node),
                 },
             );
@@ -689,5 +690,26 @@ mod tests {
         assert!(!layout.edges.contains(&LayoutEdge { from: 2, to: 4 }));
         assert!(layout.edges.contains(&LayoutEdge { from: 3, to: 4 }));
         assert_no_same_depth_overlaps(&layout, &config);
+    }
+
+    #[test]
+    fn node_width_grows_and_clamps_below_horizontal_spacing() {
+        let graph = Graph::try_from_nodes(vec![
+            node(1, "Short", vec![2, 3], false),
+            node(2, "Twenty-five char task nm!", vec![], false),
+            node(
+                3,
+                "An extraordinarily long task title that must clamp cleanly inside its column",
+                vec![],
+                false,
+            ),
+        ])
+        .unwrap();
+        let config = LayoutConfig::default();
+        let layout = compute_layout(&graph, &config);
+        assert_eq!(layout.nodes[&1].width, 200.0);
+        assert!(layout.nodes[&2].width > 200.0);
+        assert!(layout.nodes[&2].width <= config.horizontal_spacing - 32.0);
+        assert_eq!(layout.nodes[&3].width, config.horizontal_spacing - 32.0);
     }
 }

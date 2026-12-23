@@ -250,14 +250,6 @@ export default function DeleteNodeDialog({
               cursor: !blockedRoot && confirmed ? "pointer" : "not-allowed",
               transition: "background 0.15s",
             }}
-            onMouseEnter={(e) => {
-              if (!blockedRoot && confirmed)
-                e.currentTarget.style.background = colors.overdue;
-            }}
-            onMouseLeave={(e) => {
-              if (!blockedRoot && confirmed)
-                e.currentTarget.style.background = colors.overdue;
-            }}
           >
             Delete
           </button>

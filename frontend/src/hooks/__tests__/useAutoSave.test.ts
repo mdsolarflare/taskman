@@ -41,8 +41,10 @@ import {
   ok as assert,
 } from "node:assert/strict";
 import { test } from "node:test";
-import { deriveAutoSaveDiagnosis } from "../useAutoSave.ts";
-import { deriveBaseStatus } from "../useAutoSave.ts";
+import {
+  deriveAutoSaveDiagnosis,
+  deriveBaseStatus,
+} from "../autoSaveHelpers.ts";
 
 // ----- deriveBaseStatus - pure state machine -----
 // Tests all 8 combinations of (supported, autoSaveEnabled, hasHandle).

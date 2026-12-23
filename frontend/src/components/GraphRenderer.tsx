@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Graph, GraphNode, LayoutResult } from "../types/graph.ts";
 import { instantToWall } from "./dateMath.ts";
 
@@ -108,7 +108,7 @@ interface Viewport {
 
 function computeViewportForNode(
   svgEl: SVGSVGElement,
-  nodePos: { x: number; y: number; height: number },
+  nodePos: { x: number; y: number; width?: number; height: number },
   zoom: number,
 ): Viewport {
   const rect = svgEl.getBoundingClientRect();
@@ -116,7 +116,8 @@ function computeViewportForNode(
   // SVG transform: translate(viewport.x, viewport.y) scale(zoom)
   // So screen position = viewport.x + graphCoord * zoom
   // To center: viewport.x = rect.width/2 - nodeCenterX * zoom
-  const nodeCenterX = nodePos.x + NODE_WIDTH / 2;
+  const nodeWidth = Math.max(NODE_WIDTH, nodePos.width ?? NODE_WIDTH);
+  const nodeCenterX = nodePos.x + nodeWidth / 2;
   const nodeCenterY = nodePos.y + nodePos.height / 2;
   return {
     x: rect.width / 2 - nodeCenterX * zoom,
@@ -136,6 +137,7 @@ function truncateText(
 ): string {
   // Rough estimate: ~0.6 * fontSize per character for system-ui font
   const maxChars = Math.floor(maxWidthPixels / (fontSize * 0.6));
+  if (maxChars <= 1) return "…";
   if (text.length <= maxChars) return text;
   return text.slice(0, maxChars - 1) + "…";
 }
@@ -192,6 +194,13 @@ export default function GraphRenderer({
   useEffect(() => {
     layoutRef.current = layout;
   }, [layout]);
+  const nodeMap = useMemo(
+    () =>
+      graph
+        ? new Map(graph.nodes.map((n) => [n.id, n]))
+        : new Map<number, GraphNode>(),
+    [graph],
+  );
 
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [isDragging, setIsDragging] = useState(false);
@@ -386,12 +395,12 @@ export default function GraphRenderer({
 
   const handleCollapseToggle = useCallback(
     (nodeId: number) => {
-      const node = graph?.nodes.find((n) => n.id === nodeId);
+      const node = nodeMap.get(nodeId);
       if (!node) return;
       const newCollapsed = !node.collapsed;
       onNodeToggle(nodeId, newCollapsed);
     },
-    [graph, onNodeToggle],
+    [nodeMap, onNodeToggle],
   );
 
   // -----------------------------------------------------------------------
@@ -799,7 +808,8 @@ export default function GraphRenderer({
             const toPos = layout.nodes[String(to)];
             if (!fromPos || !toPos) return null;
 
-            const x1 = fromPos.x + NODE_WIDTH;
+            const fromWidth = Math.max(NODE_WIDTH, fromPos.width);
+            const x1 = fromPos.x + fromWidth;
             const y1 = fromPos.y + fromPos.height / 2;
             const x2 = toPos.x;
             const y2 = toPos.y + toPos.height / 2;
@@ -821,12 +831,15 @@ export default function GraphRenderer({
           {/* Nodes */}
           {Object.entries(layout.nodes).map(([nodeIdKey, nodePos]) => {
             const nodeId = Number(nodeIdKey);
-            const node = graph.nodes.find((n) => n.id === nodeId);
+            const node = nodeMap.get(nodeId);
             if (!node) return null;
 
             const style = getNodeStyle(node);
             const isCollapsed = node.collapsed ?? false;
-            const hasChildren = node.subtask_ids && node.subtask_ids.length > 0;
+            const hasChildren = Boolean(
+              node.subtask_ids && node.subtask_ids.length > 0,
+            );
+            const nodeWidth = Math.max(NODE_WIDTH, nodePos.width);
             const height = nodePos.height;
 
             // Compute Y positions for each field
@@ -845,12 +858,20 @@ export default function GraphRenderer({
               deadlineY = currentY;
             }
 
-            // Collapse button position (bottom-right area)
+            // Collapse button position (bottom-right area, clear of card border)
             const collapseY = Math.max(nameY, height - 24);
+            const nameRightReserve =
+              hasChildren && node.important
+                ? 40
+                : hasChildren
+                  ? 26
+                  : node.important
+                    ? 24
+                    : 10;
 
             // Truncate details to fit width
             const truncatedDetails = node.details
-              ? truncateText(node.details, NODE_WIDTH - 24, 10)
+              ? truncateText(node.details, nodeWidth - 24, 10)
               : null;
 
             return (
@@ -868,11 +889,12 @@ export default function GraphRenderer({
                 onMouseEnter={() => setHoveredNodeId(nodeId)}
                 onMouseLeave={() => setHoveredNodeId(null)}
               >
+                <title>{node.name}</title>
                 {/* Node rectangle */}
                 <rect
                   x={0}
                   y={0}
-                  width={NODE_WIDTH}
+                  width={nodeWidth}
                   height={height}
                   rx={NODE_RADIUS}
                   ry={NODE_RADIUS}
@@ -883,7 +905,7 @@ export default function GraphRenderer({
                 {/* Collapse indicator */}
                 {hasChildren && (
                   <g
-                    transform={`translate(${NODE_WIDTH - 16}, ${collapseY})`}
+                    transform={`translate(${nodeWidth - 20}, ${collapseY})`}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleCollapseToggle(nodeId);
@@ -934,7 +956,7 @@ export default function GraphRenderer({
                 >
                   {truncateText(
                     node.name,
-                    NODE_WIDTH - (hasChildren ? 40 : 24),
+                    nodeWidth - 12 - nameRightReserve,
                     13,
                   )}
                 </text>
@@ -979,8 +1001,16 @@ export default function GraphRenderer({
 
                 {/* Important indicator */}
                 {node.important && (
-                  <g transform={`translate(${NODE_WIDTH - 26}, ${nameY - 4})`}>
-                    <circle cx={5} cy={5} r={4} fill="#ffb300" opacity={0.8} />
+                  <g
+                    transform={`translate(${nodeWidth - (hasChildren ? 34 : 18)}, ${nameY - 5})`}
+                  >
+                    <circle
+                      cx={5}
+                      cy={5}
+                      r={4}
+                      fill={colors.nodeImportantStroke}
+                      opacity={0.85}
+                    />
                   </g>
                 )}
               </g>
