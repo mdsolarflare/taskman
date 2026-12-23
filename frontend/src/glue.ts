@@ -114,8 +114,14 @@ export async function initWasm(): Promise<void> {
   if (initialized) return;
 
   const wasmUrl = new URL("ichor_bg.wasm", import.meta.url);
-  const bytes = await fetch(wasmUrl).then((r) => r.arrayBuffer());
-  const module = new WebAssembly.Module(bytes);
+  const res = await fetch(wasmUrl);
+  if (!res.ok) {
+    throw new Error(
+      `Failed to fetch WASM module (${res.status} ${res.statusText})`,
+    );
+  }
+  const bytes = await res.arrayBuffer();
+  const module = await WebAssembly.compile(bytes);
   await init({ module });
   initialized = true;
 }

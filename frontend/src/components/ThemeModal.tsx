@@ -34,8 +34,10 @@ function snapshotThemeColors(id: ThemeId | "custom"): ColorMap {
   }
 
   // Restore original
-  if (original) {
+  if (original !== null) {
     document.documentElement.setAttribute("data-theme", original);
+  } else {
+    document.documentElement.removeAttribute("data-theme");
   }
 
   return map;
@@ -145,7 +147,15 @@ function ColorInput({
       >
         {label}
       </label>
-      <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
         <input
           type="color"
           value={
@@ -160,6 +170,7 @@ function ColorInput({
           style={{
             width: 32,
             height: 28,
+            flexShrink: 0,
             border: "1px solid var(--border-color)",
             borderRadius: 4,
             padding: 0,
@@ -172,8 +183,8 @@ function ColorInput({
           value={value}
           onChange={(e) => onChange(variable, e.target.value)}
           style={{
-            width: "100%",
-            marginLeft: 6,
+            flex: 1,
+            minWidth: 0,
             padding: "4px 8px",
             fontSize: 12,
             fontFamily: "monospace",
@@ -254,6 +265,18 @@ export default function ThemeModal({
   const handleCancel = useCallback(() => {
     onCloseRef.current();
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    globalThis.addEventListener("keydown", handleKeyDown);
+    return () => globalThis.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen]);
 
   const handleEditCurrent = useCallback(() => {
     setDraftColors(readColorsRef.current());
@@ -463,7 +486,7 @@ export default function ThemeModal({
                 lineHeight: 1.5,
               }}
             >
-              Adjust the 12 color roles below. Changes preview live. Press{" "}
+              Adjust the 12 color roles below. Changes apply when you press{" "}
               <strong>Save</strong> to persist as a custom theme.
             </p>
 

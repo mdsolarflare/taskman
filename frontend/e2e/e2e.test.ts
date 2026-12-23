@@ -882,17 +882,28 @@ test("display timezone: render shifts, stored data stays UTC", async () => {
     // content width (the field grows; the chip keeps its content width).
     const widths = (await conn.evaluate(`(() => {
       const field = document.querySelector('[aria-label="Deadline"]');
+      const fieldWrap = field.parentElement;
       const chip = document.querySelector('[aria-label="Display time zone"]');
-      const row = field.parentElement.parentElement.parentElement;
+      const row = fieldWrap.parentElement.parentElement.parentElement;
       const card = row.parentElement.parentElement;
       const cs = getComputedStyle(card);
       const content = card.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
       return {
-        field: field.getBoundingClientRect().width,
+        nestedButton: Boolean(field.querySelector('button')),
+        field: fieldWrap.getBoundingClientRect().width,
         chip: chip.getBoundingClientRect().width,
         content,
       };
-    })()`)) as { field: number; chip: number; content: number };
+    })()`)) as {
+      nestedButton: boolean;
+      field: number;
+      chip: number;
+      content: number;
+    };
+    assert(
+      !widths.nestedButton,
+      "Clear button must not be nested inside [aria-label='Deadline']",
+    );
     assert(
       widths.field + 8 + widths.chip >= 0.9 * widths.content,
       `deadline row should fill >=90% of the modal width: ${JSON.stringify(widths)}`,
@@ -1277,6 +1288,129 @@ test("deadline popovers are mutually exclusive", async () => {
       `!document.querySelector('[aria-label="Pick a display time zone"]')`,
     )) as boolean;
     assert(zoneGone, "zone popover still open next to the deadline picker");
+  } finally {
+    await close();
+  }
+});
+
+test("modals/menu Escape dismissal, root-delete guard, shortcut gating, and empty grid", async () => {
+  const { conn, close } = await startTestSession();
+  try {
+    await waitForApp(conn, { wasmReady: true });
+
+    // EditNodeModal shows mode-specific heading ("Create Node").
+    await conn.evaluate(
+      `document.querySelector('button[title="Add node"]').click()`,
+    );
+    await conn.waitForFunction(
+      `[...document.querySelectorAll('h2')].some((h) => h.textContent === 'Create Node')`,
+      5000,
+    );
+    await conn.evaluate(
+      `globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await conn.waitForFunction(
+      `![...document.querySelectorAll('h2')].some((h) => h.textContent === 'Create Node')`,
+      5000,
+    );
+
+    // Sandwich menu closes on Escape and outside click.
+    await conn.evaluate(
+      `document.querySelector('button[title="Menu"]').click()`,
+    );
+    await conn.waitForFunction(
+      `[...document.querySelectorAll('button')].some((b) => b.textContent.includes('Load Sample'))`,
+      5000,
+    );
+    await conn.evaluate(
+      `globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await conn.waitForFunction(
+      `![...document.querySelectorAll('button')].some((b) => b.textContent.includes('Load Sample'))`,
+      5000,
+    );
+
+    // Reopen menu -> Theme modal -> Escape closes Theme modal.
+    await conn.evaluate(
+      `document.querySelector('button[title="Menu"]').click()`,
+    );
+    await conn.waitForFunction(
+      `[...document.querySelectorAll('button')].some((b) => b.textContent.includes('🎨'))`,
+      5000,
+    );
+    await conn.evaluate(
+      `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('🎨')).click()`,
+    );
+    await conn.waitForFunction(
+      `[...document.querySelectorAll('h2')].some((h) => h.textContent === 'Theme')`,
+      5000,
+    );
+    await conn.evaluate(
+      `globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await conn.waitForFunction(
+      `![...document.querySelectorAll('h2')].some((h) => h.textContent === 'Theme')`,
+      5000,
+    );
+
+    // Root node delete dialog blocks deletion, suppresses '+' behind modal, and closes on Escape.
+    await conn.evaluate(
+      `[...document.querySelectorAll('aside button')].find((b) => b.textContent.includes('Rebuild Taskman')).click()`,
+    );
+    await conn.evaluate(
+      `globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }))`,
+    );
+    await conn.waitForFunction(
+      `document.body.textContent.includes('Cannot delete')`,
+      5000,
+    );
+    const deleteDisabled = (await conn.evaluate(
+      `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Delete' && b.closest('div[style*="position: fixed"]'))?.disabled === true`,
+    )) as boolean;
+    assert(deleteDisabled, "Delete button must be disabled for root nodes");
+
+    await conn.evaluate(
+      `globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }))`,
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    const createOpenedBehind = (await conn.evaluate(
+      `[...document.querySelectorAll('h2')].some((h) => h.textContent === 'Create Node')`,
+    )) as boolean;
+    assert(
+      !createOpenedBehind,
+      "Global '+' shortcut must not open Create Node behind an open modal",
+    );
+
+    await conn.evaluate(
+      `globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await conn.waitForFunction(
+      `!document.body.textContent.includes('Cannot delete')`,
+      5000,
+    );
+
+    // New empty graph keeps a full-viewport background grid.
+    await conn.evaluate(
+      `document.querySelector('button[title="Menu"]').click()`,
+    );
+    await conn.waitForFunction(
+      `[...document.querySelectorAll('button')].some((b) => b.textContent.includes('New'))`,
+      5000,
+    );
+    await conn.evaluate(
+      `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('New')).click()`,
+    );
+    await conn.waitForFunction(
+      `document.body.textContent.includes('create your first task')`,
+      5000,
+    );
+    const gridOk = (await conn.evaluate(`(() => {
+      const rect = document.querySelector('svg rect[fill="url(#grid)"]');
+      if (!rect) return false;
+      const b = rect.getBoundingClientRect();
+      return rect.getAttribute('width') === '100%' && rect.getAttribute('height') === '100%' && b.width > 0 && b.height > 0;
+    })()`)) as boolean;
+    assert(gridOk, "Empty-graph background grid must fill 100% of viewport");
   } finally {
     await close();
   }

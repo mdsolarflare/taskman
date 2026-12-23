@@ -54,9 +54,13 @@ function App() {
   const [deletingNodeId, setDeletingNodeId] = useState<number | null>(null);
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [navOpen, setNavOpen] = useState(true);
-  const [centerTargetNodeId, setCenterTargetNodeId] = useState<number | null>(
-    null,
-  );
+  const [centerRequest, setCenterRequest] = useState<{
+    nodeId: number;
+    nonce: number;
+  } | null>(null);
+  const centerNonceRef = useRef(0);
+  const [centerResetKey, setCenterResetKey] = useState(0);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
 
   const pwa = usePWA();
   const autoSave = useAutoSave();
@@ -98,6 +102,7 @@ function App() {
             return res.text();
           })
           .then((yaml) => {
+            setCenterResetKey((k) => k + 1);
             dispatch({ type: "load_yaml", yaml, is_sample: true });
           })
           .catch((err) => {
@@ -122,6 +127,7 @@ function App() {
           }
 
           if (result.status === "opened") {
+            setCenterResetKey((k) => k + 1);
             dispatch({
               type: "load_yaml",
               yaml: result.text,
@@ -146,6 +152,7 @@ function App() {
               const fallbackText = await file.text();
               await autoSaveRef.current.clearHandle();
               dispatch({ type: "file_handle_cleared" });
+              setCenterResetKey((k) => k + 1);
               dispatch({
                 type: "load_yaml",
                 yaml: fallbackText,
@@ -212,13 +219,37 @@ function App() {
     meta.content = bg;
   }, [themeColors]);
 
+  // Dismiss sandwich menu on outside click or Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target;
+      if (
+        target instanceof Node &&
+        !menuContainerRef.current?.contains(target)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    globalThis.addEventListener("mousedown", onPointerDown);
+    globalThis.addEventListener("keydown", onKeyDown);
+    return () => {
+      globalThis.removeEventListener("mousedown", onPointerDown);
+      globalThis.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
   // Derived color map for inline-styled components.
   const c = themeColors;
 
-  // Selection from navigation panel (select + center)
+  // Selection from navigation panel (select + center with fresh nonce)
   const handleNavNodeSelect = useCallback((nodeId: number) => {
     dispatch({ type: "select_node", id: nodeId });
-    setCenterTargetNodeId(nodeId);
+    centerNonceRef.current += 1;
+    setCenterRequest({ nodeId, nonce: centerNonceRef.current });
   }, []);
 
   // Selection from graph view
@@ -241,6 +272,7 @@ function App() {
 
   const handleFileNew = () => {
     setMenuOpen(false);
+    setCenterResetKey((k) => k + 1);
     dispatch({ type: "new_workspace" });
   };
 
@@ -266,6 +298,15 @@ function App() {
     globalThis.addEventListener("keydown", handler);
     return () => globalThis.removeEventListener("keydown", handler);
   }, [confirmLoadSample]);
+
+  useEffect(() => {
+    if (!showHelp) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowHelp(false);
+    };
+    globalThis.addEventListener("keydown", handler);
+    return () => globalThis.removeEventListener("keydown", handler);
+  }, [showHelp]);
 
   const handleFileSaveAs = () => {
     setMenuOpen(false);
@@ -343,6 +384,13 @@ function App() {
     error: model.error ?? null,
   };
   const selectedNodeId = model.selected_node_id ?? null;
+  const anyModalOpen =
+    menuOpen ||
+    showHelp ||
+    confirmLoadSample ||
+    editingNodeId !== null ||
+    deletingNodeId !== null ||
+    showThemeModal;
 
   /* MenuItem style - uses theme colors */
   const menuItemStyle: React.CSSProperties = {
@@ -388,7 +436,7 @@ function App() {
         }}
       >
         {/* Sandwich menu button */}
-        <div style={{ position: "relative" }}>
+        <div ref={menuContainerRef} style={{ position: "relative" }}>
           <button
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
@@ -863,6 +911,66 @@ function App() {
         </button>
       </header>
 
+      {/* Auto-save permission-pending resume banner */}
+      {autoSave.permissionPending && autoSave.fileName && (
+        <div
+          role="status"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "6px 14px",
+            background: c["--bg-secondary"],
+            borderBottom: `1px solid ${c["--border-color"]}`,
+            fontSize: 12,
+            color: c["--text-primary"],
+            flexShrink: 0,
+          }}
+        >
+          <span>
+            Auto-save paused for <strong>{autoSave.fileName}</strong> — click
+            Resume to re-grant write access.
+          </span>
+          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => void autoSave.resumePermission()}
+              style={{
+                padding: "4px 10px",
+                fontSize: 12,
+                fontWeight: 500,
+                background: c["--accent"],
+                color: "#ffffff",
+                border: "none",
+                borderRadius: 4,
+                cursor: "pointer",
+              }}
+            >
+              Resume
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void autoSave.clearHandle();
+                dispatch({ type: "file_handle_cleared" });
+              }}
+              style={{
+                padding: "4px 10px",
+                fontSize: 12,
+                background: "transparent",
+                color: c["--text-secondary"],
+                border: `1px solid ${c["--border-color"]}`,
+                borderRadius: 4,
+                cursor: "pointer",
+              }}
+            >
+              Disconnect
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ─── Main Content Area (Graph + Navigation) ─── */}
       <div
         style={{
@@ -885,8 +993,8 @@ function App() {
             minWidth: 0,
           }}
         >
-          {state.error ? (
-            // Error state
+          {state.error && state.graph.nodes.length === 0 ? (
+            // Full-screen error state only when no graph is loaded yet
             <div
               style={{
                 display: "flex",
@@ -969,39 +1077,84 @@ function App() {
                 >
                   Open Your File
                 </button>
-                {state.graph.nodes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => dispatch({ type: "dismiss_error" })}
+                  style={{
+                    padding: "10px 20px",
+                    fontSize: 14,
+                    fontWeight: 500,
+                    background: "transparent",
+                    color: c["--text-secondary"],
+                    border: `1px solid ${c["--border-color"]}`,
+                    borderRadius: 6,
+                    cursor: "pointer",
+                  }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          ) : state.graph ? (
+            <>
+              {state.error && (
+                <div
+                  role="alert"
+                  style={{
+                    position: "absolute",
+                    top: 52,
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    zIndex: 40,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 12,
+                    maxWidth: "min(600px, calc(100% - 32px))",
+                    padding: "8px 12px",
+                    background: c["--bg-secondary"],
+                    border: `1px solid ${c["--semantic-overdue"]}`,
+                    borderRadius: 8,
+                    boxShadow: "0 6px 20px rgba(0,0,0,0.16)",
+                    fontSize: 13,
+                    color: c["--text-primary"],
+                  }}
+                >
+                  <span style={{ color: c["--semantic-overdue"] }}>⚠️</span>
+                  <span style={{ flex: 1 }}>{state.error}</span>
                   <button
                     type="button"
                     onClick={() => dispatch({ type: "dismiss_error" })}
+                    aria-label="Dismiss error"
                     style={{
-                      padding: "10px 20px",
-                      fontSize: 14,
-                      fontWeight: 500,
+                      padding: "4px 10px",
+                      fontSize: 12,
                       background: "transparent",
                       color: c["--text-secondary"],
                       border: `1px solid ${c["--border-color"]}`,
-                      borderRadius: 6,
+                      borderRadius: 4,
                       cursor: "pointer",
+                      flexShrink: 0,
                     }}
                   >
                     Dismiss
                   </button>
-                )}
-              </div>
-            </div>
-          ) : state.graph ? (
-            <GraphRenderer
-              graph={state.graph}
-              layout={layout}
-              onNodeToggle={handleNodeToggle}
-              onNodeEdit={handleNodeEdit}
-              onDeleteNode={handleNodeDeleteRequest}
-              onAddNode={handleNodeAdd}
-              selectedNodeId={selectedNodeId}
-              onNodeSelect={handleGraphNodeSelect}
-              centerTargetNodeId={centerTargetNodeId}
-              displayTimeZone={displayTimeZone}
-            />
+                </div>
+              )}
+              <GraphRenderer
+                graph={state.graph}
+                layout={layout}
+                onNodeToggle={handleNodeToggle}
+                onNodeEdit={handleNodeEdit}
+                onDeleteNode={handleNodeDeleteRequest}
+                onAddNode={handleNodeAdd}
+                selectedNodeId={selectedNodeId}
+                onNodeSelect={handleGraphNodeSelect}
+                centerRequest={centerRequest}
+                centerResetKey={centerResetKey}
+                shortcutsEnabled={!anyModalOpen}
+                displayTimeZone={displayTimeZone}
+              />
+            </>
           ) : (
             // Briefly shown during initial load before sample/workspace restores
             <div
@@ -1291,6 +1444,7 @@ function App() {
             state.graph.nodes.find((n: GraphNode) => n.id === deletingNodeId)
               ?.parent_ids?.length ?? 0
           }
+          isRoot={state.graph.root_ids.includes(deletingNodeId)}
           onConfirm={handleNodeDeleteConfirm}
           onCancel={handleNodeDeleteCancel}
         />

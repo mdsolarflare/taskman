@@ -62,6 +62,8 @@ export type OpenFileResult =
 export interface UseAutoSaveReturn {
   /** Display name of the tracked file, or null */
   fileName: string | null;
+  /** True when a restored handle exists in IndexedDB and needs a user gesture to grant write access */
+  permissionPending: boolean;
   /** Whether auto-save is toggled on */
   autoSaveEnabled: boolean;
   /** Current save status for UI indicator */
@@ -74,6 +76,8 @@ export interface UseAutoSaveReturn {
   saveAs: (yaml: string) => Promise<void>;
   /** Open file via showOpenFilePicker and persist the handle */
   openFile: () => Promise<OpenFileResult>;
+  /** Request write permission for a restored handle (call from a click handler) */
+  resumePermission: () => Promise<boolean>;
   /** Trigger debounced file write with current YAML (called after CRUD completes) */
   scheduleSave: (yaml: string) => void;
   /** Clear the persisted file association (e.g., on "New") */
@@ -121,14 +125,17 @@ async function saveHandleToDB(
   name: string,
 ): Promise<void> {
   const db = await openDB();
-  const tx = db.transaction(STORE_NAME, "readwrite");
-  const store = tx.objectStore(STORE_NAME);
-  store.put({ key: "autoSaveHandle", handle, name });
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  try {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    const store = tx.objectStore(STORE_NAME);
+    store.put({ key: "autoSaveHandle", handle, name });
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 async function loadHandleFromDB(): Promise<{
@@ -136,30 +143,36 @@ async function loadHandleFromDB(): Promise<{
   name: string;
 } | null> {
   const db = await openDB();
-  const tx = db.transaction(STORE_NAME, "readonly");
-  const store = tx.objectStore(STORE_NAME);
-  const request = store.get("autoSaveHandle");
-  const result = await new Promise<unknown>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-  db.close();
-  if (result && typeof result === "object") {
-    return result as { handle: FsFileHandle; name: string };
+  try {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.get("autoSaveHandle");
+    const result = await new Promise<unknown>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    if (result && typeof result === "object") {
+      return result as { handle: FsFileHandle; name: string };
+    }
+    return null;
+  } finally {
+    db.close();
   }
-  return null;
 }
 
 async function clearHandleFromDB(): Promise<void> {
   const db = await openDB();
-  const tx = db.transaction(STORE_NAME, "readwrite");
-  const store = tx.objectStore(STORE_NAME);
-  store.delete("autoSaveHandle");
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  try {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    const store = tx.objectStore(STORE_NAME);
+    store.delete("autoSaveHandle");
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +312,7 @@ export function useAutoSave(): UseAutoSaveReturn {
   const handleRef = useRef<FsFileHandle | null>(null);
 
   const [fileName, setFileName] = useState<string | null>(null);
+  const [permissionPending, setPermissionPending] = useState(false);
   const [autoSaveEnabled, setAutoSaveEnabled] = useState(
     loadAutoSavePreference,
   );
@@ -327,9 +341,13 @@ export function useAutoSave(): UseAutoSaveReturn {
   const debounceTimer = useRef<number | null>(null);
   const pendingYamlRef = useRef<string | null>(null);
   const autoSaveEnabledRef = useRef(autoSaveEnabled);
+  const permissionPendingRef = useRef(permissionPending);
   useEffect(() => {
     autoSaveEnabledRef.current = autoSaveEnabled;
   }, [autoSaveEnabled]);
+  useEffect(() => {
+    permissionPendingRef.current = permissionPending;
+  }, [permissionPending]);
 
   const cancelPendingSave = useCallback(() => {
     if (debounceTimer.current !== null) {
@@ -357,16 +375,18 @@ export function useAutoSave(): UseAutoSaveReturn {
     try {
       const perm = await handle.queryPermission({ mode: "readwrite" });
       if (perm !== "granted") {
-        const requested = await handle.requestPermission({
-          mode: "readwrite",
-        });
-        if (requested !== "granted") {
-          setLastError("Write permission was denied for the tracked file.");
-          setStatusOverride("error");
-          return;
-        }
+        // Never call requestPermission() here — debounced writes lack transient
+        // user activation and Chromium rejects/denies them. Surface the
+        // click-to-resume prompt so the user grants permission with a gesture.
+        setPermissionPending(true);
+        setLastError(
+          "Write permission required — click Resume to continue auto-save.",
+        );
+        setStatusOverride("error");
+        return;
       }
 
+      setPermissionPending(false);
       const writable = await handle.createWritable();
       await writable.write(yaml);
       await writable.close();
@@ -395,9 +415,16 @@ export function useAutoSave(): UseAutoSaveReturn {
           !!handleRef.current,
           "supported:",
           supported,
+          "permissionPending:",
+          permissionPending,
         );
       }
-      if (!autoSaveEnabled || !handleRef.current || !supported) {
+      if (
+        !autoSaveEnabled ||
+        !handleRef.current ||
+        !supported ||
+        permissionPending
+      ) {
         if (AUTO_SAVE_DEBUG) console.log("[autoSave] scheduleSave bailing out");
         return;
       }
@@ -410,7 +437,11 @@ export function useAutoSave(): UseAutoSaveReturn {
 
       debounceTimer.current = setTimeout(async () => {
         debounceTimer.current = null;
-        if (!autoSaveEnabledRef.current || !handleRef.current) {
+        if (
+          !autoSaveEnabledRef.current ||
+          !handleRef.current ||
+          permissionPendingRef.current
+        ) {
           pendingYamlRef.current = null;
           return;
         }
@@ -422,7 +453,7 @@ export function useAutoSave(): UseAutoSaveReturn {
         }
       }, DEBOUNCE_MS) as unknown as number;
     },
-    [autoSaveEnabled, supported, writeToFile],
+    [autoSaveEnabled, supported, permissionPending, writeToFile],
   );
 
   // ---------------------------------------------------------------------------
@@ -519,35 +550,24 @@ export function useAutoSave(): UseAutoSaveReturn {
         return;
       }
 
-      // Permission check - request if needed
+      // Check permission without prompting — requestPermission() requires a
+      // user gesture in Chromium, so when permission is not yet granted we
+      // restore the file metadata and surface a click-to-resume affordance.
       const perm = await record.handle
         .queryPermission({ mode: "readwrite" })
         .catch(() => null);
-      if (perm !== "granted") {
-        try {
-          const granted = await record.handle.requestPermission({
-            mode: "readwrite",
-          });
-          if (granted !== "granted") {
-            console.warn(
-              "[autoSave] Restored file handle exists but write permission was not granted.",
-            );
-            return;
-          }
-        } catch (err) {
-          console.warn(
-            "[autoSave] Permission request for restored handle threw:",
-            err instanceof Error ? err.message : err,
-          );
-          return;
-        }
-      }
 
       if (cancelled) return;
 
       handleRef.current = record.handle;
       setFileName(record.name);
-      setStatusOverride(null);
+      if (perm === "granted") {
+        setPermissionPending(false);
+        setStatusOverride(null);
+      } else {
+        setPermissionPending(true);
+        setStatusOverride(null);
+      }
     })();
 
     return () => {
@@ -608,6 +628,8 @@ export function useAutoSave(): UseAutoSaveReturn {
       // Associate with this session
       handleRef.current = handle;
       setFileName(handle.name);
+      setPermissionPending(false);
+      setLastError(null);
       setStatusOverride(null);
     } catch (err) {
       // User cancelled - silently ignore
@@ -658,6 +680,8 @@ export function useAutoSave(): UseAutoSaveReturn {
       // Associate with this session
       handleRef.current = handle;
       setFileName(handle.name);
+      setPermissionPending(false);
+      setLastError(null);
       setStatusOverride(null);
 
       return { status: "opened", text, fileName: handle.name };
@@ -672,6 +696,37 @@ export function useAutoSave(): UseAutoSaveReturn {
   }, []);
 
   // ---------------------------------------------------------------------------
+  // Resume write permission (must be called inside a user click gesture)
+  // ---------------------------------------------------------------------------
+
+  const resumePermission = useCallback(async (): Promise<boolean> => {
+    const handle = handleRef.current;
+    if (!handle) return false;
+    try {
+      const granted = await handle.requestPermission({ mode: "readwrite" });
+      if (granted === "granted") {
+        setPermissionPending(false);
+        setLastError(null);
+        setStatusOverride(null);
+        return true;
+      }
+      setPermissionPending(true);
+      setLastError("Write permission was denied for the tracked file.");
+      setStatusOverride("error");
+      return false;
+    } catch (err) {
+      setPermissionPending(true);
+      setLastError(
+        err instanceof Error
+          ? err.message
+          : "Failed to request write permission.",
+      );
+      setStatusOverride("error");
+      return false;
+    }
+  }, []);
+
+  // ---------------------------------------------------------------------------
   // Clear handle (used by "New" and "Load Sample")
   // ---------------------------------------------------------------------------
 
@@ -679,6 +734,8 @@ export function useAutoSave(): UseAutoSaveReturn {
     cancelPendingSave();
     handleRef.current = null;
     setFileName(null);
+    setPermissionPending(false);
+    setLastError(null);
     setStatusOverride(null);
 
     // Clear persisted handle
@@ -726,6 +783,9 @@ export function useAutoSave(): UseAutoSaveReturn {
     if (!supported) {
       return `Auto-save unavailable: ${diagnosis.remediation}`;
     }
+    if (permissionPending && fileName) {
+      return `Auto-save paused for ${fileName} — click Resume to grant write permission.`;
+    }
     if (saveStatus === "error") {
       return lastError
         ? `Auto-save error: ${lastError}`
@@ -741,6 +801,7 @@ export function useAutoSave(): UseAutoSaveReturn {
 
   return {
     fileName,
+    permissionPending,
     autoSaveEnabled,
     saveStatus,
     supported,
@@ -751,6 +812,7 @@ export function useAutoSave(): UseAutoSaveReturn {
     tooltip,
     saveAs,
     openFile,
+    resumePermission,
     scheduleSave,
     clearHandle,
     toggleAutoSave,

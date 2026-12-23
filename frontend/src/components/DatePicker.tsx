@@ -224,52 +224,68 @@ export default function DatePicker({
       >
         {/* Field */}
         <div
-          role="button"
-          tabIndex={0}
-          aria-label="Deadline"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={(e) => {
-            e.stopPropagation();
-            toggle();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              toggle();
-            }
-          }}
           style={{
             ...fieldStyle,
             display: "flex",
             alignItems: "center",
             gap: 6,
-            cursor: "pointer",
           }}
-          onFocus={(e) => (e.currentTarget.style.borderColor = colors.accent)}
-          onBlur={(e) => (e.currentTarget.style.borderColor = colors.border)}
         >
-          <span
+          <button
+            type="button"
+            aria-label="Deadline"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggle();
+            }}
             style={{
               flex: 1,
-              color: selected ? colors.text : colors.textMuted,
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
+              minWidth: 0,
+              display: "flex",
+              alignItems: "center",
+              padding: 0,
+              background: "none",
+              border: "none",
+              font: "inherit",
+              textAlign: "left",
+              cursor: "pointer",
+              outline: "none",
+            }}
+            onFocus={(e) => {
+              const parent = e.currentTarget.parentElement;
+              if (parent) parent.style.borderColor = colors.accent;
+            }}
+            onBlur={(e) => {
+              const parent = e.currentTarget.parentElement;
+              if (parent) parent.style.borderColor = colors.border;
             }}
           >
-            {selected ? value.replace("T", " ") : "Set deadline…"}
-          </span>
+            <span
+              style={{
+                flex: 1,
+                color: selected ? colors.text : colors.textMuted,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {selected ? value.replace("T", " ") : "Set deadline…"}
+            </span>
+          </button>
           {selected && (
             <button
               type="button"
               title="Clear deadline"
+              aria-label="Clear deadline"
               onClick={(e) => {
                 e.stopPropagation();
                 onChange("");
                 popClose();
               }}
               style={{
+                flexShrink: 0,
                 background: "none",
                 border: "none",
                 cursor: "pointer",
@@ -290,249 +306,271 @@ export default function DatePicker({
 
         {/* Merged deadline popover - fixed-anchored to the field so the
             modal card's scroll box can never clip it */}
-        {open && anchor && (
-          <div
-            ref={setPopoverEl}
-            role="dialog"
-            aria-label="Pick a deadline"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: "fixed",
-              top: anchor.top,
-              left: anchor.left,
-              maxHeight: anchor.maxBottom - anchor.top,
-              overflowY: "auto",
-              zIndex: 10,
-              width: 400,
-              padding: 12,
-              background: colors.surface,
-              border: `1px solid ${colors.border}`,
-              borderRadius: 8,
-              boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
-              userSelect: "none",
-            }}
-          >
-            <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-              {/* Date column */}
-              <div style={{ flex: "0 0 auto" }}>
-                {/* Month navigation */}
+        {open &&
+          anchor &&
+          (() => {
+            const popWidth = Math.min(
+              400,
+              Math.max(240, anchor.viewportWidth - 16),
+            );
+            const clampedLeft = Math.max(
+              8,
+              Math.min(anchor.left, anchor.viewportWidth - popWidth - 8),
+            );
+            const flipUp =
+              anchor.spaceBelow < 280 && anchor.spaceAbove > anchor.spaceBelow;
+            return (
+              <div
+                ref={setPopoverEl}
+                role="dialog"
+                aria-label="Pick a deadline"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: "fixed",
+                  top: flipUp ? undefined : anchor.top,
+                  bottom: flipUp ? anchor.bottom : undefined,
+                  left: clampedLeft,
+                  maxHeight: flipUp ? anchor.spaceAbove : anchor.spaceBelow,
+                  overflowY: "auto",
+                  zIndex: 10,
+                  width: popWidth,
+                  boxSizing: "border-box",
+                  padding: 12,
+                  background: colors.surface,
+                  border: `1px solid ${colors.border}`,
+                  borderRadius: 8,
+                  boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
+                  userSelect: "none",
+                }}
+              >
                 <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    marginBottom: 8,
-                  }}
+                  style={{ display: "flex", gap: 12, alignItems: "flex-start" }}
                 >
-                  <button
-                    type="button"
-                    title="Previous month"
-                    aria-label="Previous month"
-                    onClick={() => setView((v) => shiftMonth(v, -1))}
-                    style={navButtonStyle}
-                    onMouseEnter={(e) =>
-                      (e.currentTarget.style.background = colors.hover)
-                    }
-                    onMouseLeave={(e) =>
-                      (e.currentTarget.style.background = "transparent")
-                    }
-                  >
-                    ‹
-                  </button>
-                  <span
+                  {/* Date column */}
+                  <div style={{ flex: "0 0 auto" }}>
+                    {/* Month navigation */}
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        title="Previous month"
+                        aria-label="Previous month"
+                        onClick={() => setView((v) => shiftMonth(v, -1))}
+                        style={navButtonStyle}
+                        onMouseEnter={(e) =>
+                          (e.currentTarget.style.background = colors.hover)
+                        }
+                        onMouseLeave={(e) =>
+                          (e.currentTarget.style.background = "transparent")
+                        }
+                      >
+                        ‹
+                      </button>
+                      <span
+                        style={{
+                          flex: 1,
+                          textAlign: "center",
+                          fontSize: 13,
+                          fontWeight: 600,
+                          color: colors.text,
+                        }}
+                      >
+                        {MONTH_NAMES[view.month0]} {view.year}
+                      </span>
+                      <button
+                        type="button"
+                        title="Next month"
+                        aria-label="Next month"
+                        onClick={() => setView((v) => shiftMonth(v, 1))}
+                        style={navButtonStyle}
+                        onMouseEnter={(e) =>
+                          (e.currentTarget.style.background = colors.hover)
+                        }
+                        onMouseLeave={(e) =>
+                          (e.currentTarget.style.background = "transparent")
+                        }
+                      >
+                        ›
+                      </button>
+                    </div>
+
+                    {/* Weekday header + day grid */}
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: `repeat(7, ${CELL_SIZE}px)`,
+                        gap: CELL_GAP,
+                      }}
+                    >
+                      {WEEKDAY_LABELS.map((w) => (
+                        <span
+                          key={w}
+                          style={{
+                            width: CELL_SIZE,
+                            textAlign: "center",
+                            fontSize: 10,
+                            fontWeight: 600,
+                            color: colors.textMuted,
+                            lineHeight: "20px",
+                          }}
+                        >
+                          {w}
+                        </span>
+                      ))}
+                      {cells.map((cell) => {
+                        const isSelected =
+                          selected !== null &&
+                          cell.year === selected.year &&
+                          cell.month0 === selected.month0 &&
+                          cell.day === selected.day;
+                        const isToday =
+                          cell.year === todayY &&
+                          cell.month0 === todayM0 &&
+                          cell.day === todayD;
+                        return (
+                          <button
+                            type="button"
+                            key={`${cell.year}-${cell.month0}-${cell.day}`}
+                            aria-label={`${MONTH_NAMES[cell.month0]} ${cell.day}, ${cell.year}`}
+                            aria-pressed={isSelected}
+                            onClick={() => pickDay(cell)}
+                            style={{
+                              width: CELL_SIZE,
+                              height: CELL_SIZE,
+                              padding: 0,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontSize: 12,
+                              fontFamily:
+                                "system-ui, -apple-system, sans-serif",
+                              borderRadius: 6,
+                              border: "none",
+                              cursor: "pointer",
+                              background: isSelected
+                                ? colors.accent
+                                : "transparent",
+                              color: isSelected
+                                ? "#ffffff"
+                                : cell.inMonth
+                                  ? colors.text
+                                  : colors.textMuted,
+                              boxShadow:
+                                isToday && !isSelected
+                                  ? `inset 0 0 0 1px ${colors.accent}`
+                                  : "none",
+                            }}
+                            onMouseEnter={(e) => {
+                              if (!isSelected)
+                                e.currentTarget.style.background = colors.hover;
+                            }}
+                            onMouseLeave={(e) => {
+                              if (!isSelected)
+                                e.currentTarget.style.background =
+                                  "transparent";
+                            }}
+                          >
+                            {cell.day}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Time column: typed segments + wheels */}
+                  <div
                     style={{
                       flex: 1,
-                      textAlign: "center",
-                      fontSize: 13,
-                      fontWeight: 600,
-                      color: colors.text,
+                      minWidth: 0,
+                      borderLeft: `1px solid ${colors.border}`,
+                      paddingLeft: 12,
                     }}
                   >
-                    {MONTH_NAMES[view.month0]} {view.year}
-                  </span>
-                  <button
-                    type="button"
-                    title="Next month"
-                    aria-label="Next month"
-                    onClick={() => setView((v) => shiftMonth(v, 1))}
-                    style={navButtonStyle}
-                    onMouseEnter={(e) =>
-                      (e.currentTarget.style.background = colors.hover)
-                    }
-                    onMouseLeave={(e) =>
-                      (e.currentTarget.style.background = "transparent")
-                    }
-                  >
-                    ›
-                  </button>
-                </div>
-
-                {/* Weekday header + day grid */}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: `repeat(7, ${CELL_SIZE}px)`,
-                    gap: CELL_GAP,
-                  }}
-                >
-                  {WEEKDAY_LABELS.map((w) => (
                     <span
-                      key={w}
                       style={{
-                        width: CELL_SIZE,
-                        textAlign: "center",
+                        display: "block",
                         fontSize: 10,
                         fontWeight: 600,
                         color: colors.textMuted,
-                        lineHeight: "20px",
+                        marginBottom: 8,
+                        textAlign: "center",
                       }}
                     >
-                      {w}
+                      Time
                     </span>
-                  ))}
-                  {cells.map((cell) => {
-                    const isSelected =
-                      selected !== null &&
-                      cell.year === selected.year &&
-                      cell.month0 === selected.month0 &&
-                      cell.day === selected.day;
-                    const isToday =
-                      cell.year === todayY &&
-                      cell.month0 === todayM0 &&
-                      cell.day === todayD;
-                    return (
-                      <button
-                        type="button"
-                        key={`${cell.year}-${cell.month0}-${cell.day}`}
-                        aria-label={`${MONTH_NAMES[cell.month0]} ${cell.day}, ${cell.year}`}
-                        aria-pressed={isSelected}
-                        onClick={() => pickDay(cell)}
-                        style={{
-                          width: CELL_SIZE,
-                          height: CELL_SIZE,
-                          padding: 0,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: 12,
-                          fontFamily: "system-ui, -apple-system, sans-serif",
-                          borderRadius: 6,
-                          border: "none",
-                          cursor: "pointer",
-                          background: isSelected
-                            ? colors.accent
-                            : "transparent",
-                          color: isSelected
-                            ? "#ffffff"
-                            : cell.inMonth
-                              ? colors.text
-                              : colors.textMuted,
-                          boxShadow:
-                            isToday && !isSelected
-                              ? `inset 0 0 0 1px ${colors.accent}`
-                              : "none",
-                        }}
-                        onMouseEnter={(e) => {
-                          if (!isSelected)
-                            e.currentTarget.style.background = colors.hover;
-                        }}
-                        onMouseLeave={(e) => {
-                          if (!isSelected)
-                            e.currentTarget.style.background = "transparent";
-                        }}
-                      >
-                        {cell.day}
-                      </button>
-                    );
-                  })}
+                    <TimePicker
+                      value={selected ? value.slice(11) : ""}
+                      onChange={applyTime}
+                      colors={colors}
+                    />
+                  </div>
                 </div>
-              </div>
 
-              {/* Time column: typed segments + wheels */}
-              <div
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  borderLeft: `1px solid ${colors.border}`,
-                  paddingLeft: 12,
-                }}
-              >
-                <span
+                {/* Footer */}
+                <div
                   style={{
-                    display: "block",
-                    fontSize: 10,
-                    fontWeight: 600,
-                    color: colors.textMuted,
-                    marginBottom: 8,
-                    textAlign: "center",
+                    marginTop: 10,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
                   }}
                 >
-                  Time
-                </span>
-                <TimePicker
-                  value={selected ? value.slice(11) : ""}
-                  onChange={applyTime}
-                  colors={colors}
-                />
+                  <button
+                    type="button"
+                    onClick={goToday}
+                    style={{
+                      padding: "4px 10px",
+                      fontSize: 12,
+                      fontWeight: 500,
+                      background: "transparent",
+                      border: `1px solid ${colors.border}`,
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      color: colors.text,
+                      fontFamily: "system-ui, -apple-system, sans-serif",
+                    }}
+                    onMouseEnter={(e) =>
+                      (e.currentTarget.style.background = colors.hover)
+                    }
+                    onMouseLeave={(e) =>
+                      (e.currentTarget.style.background = "transparent")
+                    }
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={popClose}
+                    style={{
+                      padding: "4px 14px",
+                      fontSize: 12,
+                      fontWeight: 500,
+                      background: colors.accent,
+                      color: "#ffffff",
+                      border: "none",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      fontFamily: "system-ui, -apple-system, sans-serif",
+                    }}
+                    onMouseEnter={(e) =>
+                      (e.currentTarget.style.filter = "brightness(0.85)")
+                    }
+                    onMouseLeave={(e) =>
+                      (e.currentTarget.style.filter = "none")
+                    }
+                  >
+                    Done
+                  </button>
+                </div>
               </div>
-            </div>
-
-            {/* Footer */}
-            <div
-              style={{
-                marginTop: 10,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 8,
-              }}
-            >
-              <button
-                type="button"
-                onClick={goToday}
-                style={{
-                  padding: "4px 10px",
-                  fontSize: 12,
-                  fontWeight: 500,
-                  background: "transparent",
-                  border: `1px solid ${colors.border}`,
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  color: colors.text,
-                  fontFamily: "system-ui, -apple-system, sans-serif",
-                }}
-                onMouseEnter={(e) =>
-                  (e.currentTarget.style.background = colors.hover)
-                }
-                onMouseLeave={(e) =>
-                  (e.currentTarget.style.background = "transparent")
-                }
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={popClose}
-                style={{
-                  padding: "4px 14px",
-                  fontSize: 12,
-                  fontWeight: 500,
-                  background: colors.accent,
-                  color: "#ffffff",
-                  border: "none",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  fontFamily: "system-ui, -apple-system, sans-serif",
-                }}
-                onMouseEnter={(e) =>
-                  (e.currentTarget.style.filter = "brightness(0.85)")
-                }
-                onMouseLeave={(e) => (e.currentTarget.style.filter = "none")}
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        )}
+            );
+          })()}
       </div>
     </div>
   );

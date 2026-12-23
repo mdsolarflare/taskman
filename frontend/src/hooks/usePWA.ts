@@ -67,29 +67,52 @@ export function usePWA(): UsePwaReturn {
     if (!("serviceWorker" in navigator)) return;
 
     const sw = navigator.serviceWorker;
+    let cancelled = false;
+    let activeReg: ServiceWorkerRegistration | null = null;
+    let activeIncoming: ServiceWorker | null = null;
+
+    const onStateChange = () => {
+      if (activeIncoming?.state === "installed" && activeReg?.active) {
+        setWaitingToReload(true);
+      }
+    };
+
+    const onUpdateFound = () => {
+      if (activeIncoming) {
+        activeIncoming.removeEventListener("statechange", onStateChange);
+      }
+      const incoming = activeReg?.installing ?? null;
+      activeIncoming = incoming;
+      if (!incoming) return;
+      incoming.addEventListener("statechange", onStateChange);
+    };
+
     // A waiting worker may already exist at mount (update checked earlier).
-    sw.ready.then((reg) => {
-      if (reg.waiting) setWaitingToReload(true);
-      reg.addEventListener("updatefound", () => {
-        const incoming = reg.installing;
-        if (!incoming) return;
-        incoming.addEventListener("statechange", () => {
-          if (incoming.state === "installed" && reg.active) {
-            setWaitingToReload(true);
-          }
-        });
+    sw.ready
+      .then((reg) => {
+        if (cancelled) return;
+        activeReg = reg;
+        if (reg.waiting) setWaitingToReload(true);
+        reg.addEventListener("updatefound", onUpdateFound);
+      })
+      .catch(() => {
+        /* SW unavailable or registration rejected */
       });
-    });
 
     // Only reload when the user approved an update. `controllerchange` also
     // fires on FIRST activation (clients.claim()), which must not reload a
     // brand-new visitor's page.
     const onControllerChange = () => {
-      if (updateApproved.current) globalThis.location.reload();
+      if (!updateApproved.current) return;
+      updateApproved.current = false;
+      globalThis.location.reload();
     };
     sw.addEventListener("controllerchange", onControllerChange);
 
     return () => {
+      cancelled = true;
+      activeReg?.removeEventListener("updatefound", onUpdateFound);
+      activeIncoming?.removeEventListener("statechange", onStateChange);
       sw.removeEventListener("controllerchange", onControllerChange);
     };
   }, []);
@@ -102,12 +125,19 @@ export function usePWA(): UsePwaReturn {
   }, [installEvent]);
 
   const applyUpdate = useCallback(() => {
-    updateApproved.current = true;
-    navigator.serviceWorker.getRegistration()?.then((reg) => {
-      reg?.waiting?.postMessage({ type: "SKIP_WAITING" });
-      // controllerchange fires when the new SW takes over; the listener
-      // above reloads the page exactly once.
-    });
+    if (!("serviceWorker" in navigator)) return;
+    navigator.serviceWorker
+      .getRegistration()
+      ?.then((reg) => {
+        if (!reg?.waiting) return;
+        updateApproved.current = true;
+        reg.waiting.postMessage({ type: "SKIP_WAITING" });
+        // controllerchange fires when the new SW takes over; the listener
+        // above reloads the page exactly once.
+      })
+      .catch(() => {
+        updateApproved.current = false;
+      });
   }, []);
 
   return {
