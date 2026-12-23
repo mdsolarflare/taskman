@@ -1,8 +1,9 @@
 //! Top bar with File/Theme/Help menu dropdown, status text, error pill, and nav toggle.
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div, px, rems, svg,
+    Render, StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px, rems, svg,
 };
 use ichor::{EdgeArrowStyle, Event};
 
@@ -11,6 +12,10 @@ use crate::theme::{Palette, theme_label};
 
 const GITHUB_URL: &str = "https://github.com/mdsolarflare/taskman";
 const GITHUB_ICON_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="black"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>"#;
+const WIN_MIN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="black"><rect x="0" y="4.5" width="10" height="1"/></svg>"#;
+const WIN_MAX_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="black"><path fill-rule="evenodd" d="M0 0h10v10H0V0zm1 1v8h8V1H1z"/></svg>"#;
+const WIN_RESTORE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="black"><path fill-rule="evenodd" d="M2 0h8v8H8v2H0V2h2V0zm1 1v1h5v5h1V1H3zM1 3v6h6V3H1z"/></svg>"#;
+const WIN_CLOSE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="black"><path d="M0.7 0L5 4.3L9.3 0L10 0.7L5.7 5L10 9.3L9.3 10L5 5.7L0.7 10L0 9.3L4.3 5L0 0.7L0.7 0Z"/></svg>"#;
 
 struct SimpleTooltip {
     text: String,
@@ -122,7 +127,38 @@ fn make_tooltip(
     }
 }
 
-pub fn render(app: &TaskmanApp, p: &Palette, cx: &mut Context<TaskmanApp>) -> impl IntoElement {
+/// Native Windows caption button. Clicks are intentionally NOT intercepted with
+/// `on_click`: `gpui_platform_windows` handles `HTMINBUTTON` / `HTMAXBUTTON` /
+/// `HTCLOSE` natively in `WM_NCLBUTTONUP` (including Windows 11 Snap Layouts).
+fn window_control_button(
+    id: &'static str,
+    area: WindowControlArea,
+    icon_svg: &'static [u8],
+    hover_bg: Hsla,
+    hover_fg: Hsla,
+    p: &Palette,
+) -> AnyElement {
+    div()
+        .id(id)
+        .w(px(46.0))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_color(p.text_primary)
+        .window_control_area(area)
+        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+        .child(svg().data(icon_svg).size(px(10.0)))
+        .into_any_element()
+}
+
+pub fn render(
+    app: &TaskmanApp,
+    p: &Palette,
+    window: &Window,
+    cx: &mut Context<TaskmanApp>,
+) -> impl IntoElement {
     let status_text = if app.model.loading {
         "Loading…".to_string()
     } else if let Some(ref name) = app.model.file_name {
@@ -134,6 +170,12 @@ pub fn render(app: &TaskmanApp, p: &Palette, cx: &mut Context<TaskmanApp>) -> im
     let error_msg = app.model.error.clone();
     let menu_open = app.menu_open;
     let nav_open = app.nav_open;
+    let custom_win_chrome = cfg!(target_os = "windows");
+    let max_icon = if window.is_maximized() {
+        WIN_RESTORE_SVG
+    } else {
+        WIN_MAX_SVG
+    };
     let (dot_color, autosave_label, autosave_opacity, autosave_tooltip) =
         auto_save_indicator_state(app, p);
     let autosave_text_color = if app.last_save_error.is_some() {
@@ -149,7 +191,8 @@ pub fn render(app: &TaskmanApp, p: &Palette, cx: &mut Context<TaskmanApp>) -> im
         .flex()
         .items_center()
         .gap(px(8.0))
-        .px(px(12.0))
+        .pl(px(12.0))
+        .pr(px(if custom_win_chrome { 0.0 } else { 12.0 }))
         .bg(p.bg_secondary)
         .border_b_1()
         .border_color(p.border_color)
@@ -176,22 +219,37 @@ pub fn render(app: &TaskmanApp, p: &Palette, cx: &mut Context<TaskmanApp>) -> im
                 }))
                 .child("≡"),
         )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(p.text_primary)
-                .child("Taskman"),
-        )
-        .child(div().w(px(1.0)).h(px(20.0)).bg(p.border_color).mx(px(4.0)))
+        // Only the non-interactive title + status strip registers as Drag so
+        // adjacent buttons and tooltips keep receiving client mouse events.
         .child(
             div()
                 .flex_1()
+                .h_full()
                 .min_w(px(0.0))
-                .text_xs()
-                .text_color(p.text_secondary)
-                .truncate()
-                .child(status_text),
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .when(custom_win_chrome, |d| {
+                    d.window_control_area(WindowControlArea::Drag)
+                })
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(p.text_primary)
+                        .flex_shrink_0()
+                        .child("Taskman"),
+                )
+                .child(div().w(px(1.0)).h(px(20.0)).bg(p.border_color).mx(px(4.0)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .truncate()
+                        .child(status_text),
+                ),
         )
         .children(error_msg.map(|msg| {
             div()
@@ -275,6 +333,40 @@ pub fn render(app: &TaskmanApp, p: &Palette, cx: &mut Context<TaskmanApp>) -> im
                 }))
                 .child(if nav_open { "◧" } else { "▤" }),
         )
+        .when(custom_win_chrome, |bar| {
+            bar.child(
+                div()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .ml(px(4.0))
+                    .flex_shrink_0()
+                    .child(window_control_button(
+                        "win-min",
+                        WindowControlArea::Min,
+                        WIN_MIN_SVG,
+                        p.bg_primary,
+                        p.text_primary,
+                        p,
+                    ))
+                    .child(window_control_button(
+                        "win-max",
+                        WindowControlArea::Max,
+                        max_icon,
+                        p.bg_primary,
+                        p.text_primary,
+                        p,
+                    ))
+                    .child(window_control_button(
+                        "win-close",
+                        WindowControlArea::Close,
+                        WIN_CLOSE_SVG,
+                        gpui::rgb(0xe81123).into(),
+                        gpui::white(),
+                        p,
+                    )),
+            )
+        })
 }
 
 /// Render the open sandwich menu above the canvas and nav panel with a

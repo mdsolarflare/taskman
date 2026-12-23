@@ -86,8 +86,11 @@ pub fn render(
                 );
             }
 
-            let label = if is_done { format!("✓ {name}") } else { name };
-            row = row.child(div().flex_1().min_w(px(0.0)).truncate().child(label));
+            let mut name_el = div().flex_1().min_w(px(0.0)).truncate().child(name);
+            if is_done {
+                name_el = name_el.line_through().opacity(0.5);
+            }
+            row = row.child(name_el);
             Some(row.into_any_element())
         })
         .collect();

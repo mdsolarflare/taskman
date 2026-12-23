@@ -191,6 +191,23 @@ pub fn render(
             let deadline = node.deadline.clone();
             let node_for_edit = node.clone();
 
+            let mut name_el = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(node_font)
+                .line_height(node_line_h)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(p.text_primary)
+                .truncate()
+                .child(if is_important {
+                    format!("! {name}")
+                } else {
+                    name
+                });
+            if is_done {
+                name_el = name_el.line_through().opacity(0.5);
+            }
+
             let mut card = div()
                 .id(("graph-node", node_id as u64))
                 .absolute()
@@ -228,25 +245,7 @@ pub fn render(
                         .items_center()
                         .justify_between()
                         .gap(px(4.0 * zoom))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_size(node_font)
-                                .line_height(node_line_h)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(if is_done {
-                                    p.text_secondary
-                                } else {
-                                    p.text_primary
-                                })
-                                .truncate()
-                                .child(if is_important {
-                                    format!("! {name}")
-                                } else {
-                                    name
-                                }),
-                        )
+                        .child(name_el)
                         .children(has_children.then(|| {
                             div()
                                 .id(("collapse-btn", node_id as u64))
@@ -274,14 +273,16 @@ pub fn render(
             if let Some(d) = details
                 && !d.is_empty()
             {
-                card = card.child(
-                    div()
-                        .text_size(node_font)
-                        .line_height(node_line_h)
-                        .text_color(p.text_secondary)
-                        .truncate()
-                        .child(d),
-                );
+                let mut details_el = div()
+                    .text_size(node_font)
+                    .line_height(node_line_h)
+                    .text_color(p.text_secondary)
+                    .truncate()
+                    .child(d);
+                if is_done {
+                    details_el = details_el.line_through().opacity(0.5);
+                }
+                card = card.child(details_el);
             }
             if let Some(dl) = deadline
                 && !dl.is_empty()
@@ -296,15 +297,21 @@ pub fn render(
                 let mut dl_el = div()
                     .text_size(node_font)
                     .line_height(node_line_h)
-                    .text_color(match dl_status {
-                        ichor::DeadlineStatus::Overdue | ichor::DeadlineStatus::Near => {
-                            p.semantic_overdue
+                    .text_color(if is_done {
+                        p.text_secondary
+                    } else {
+                        match dl_status {
+                            ichor::DeadlineStatus::Overdue | ichor::DeadlineStatus::Near => {
+                                p.semantic_overdue
+                            }
+                            ichor::DeadlineStatus::Ok => p.text_secondary,
                         }
-                        ichor::DeadlineStatus::Ok => p.text_secondary,
                     })
                     .truncate()
                     .child(dl_text);
-                if dl_status == ichor::DeadlineStatus::Near {
+                if is_done {
+                    dl_el = dl_el.line_through().opacity(0.5);
+                } else if dl_status == ichor::DeadlineStatus::Near {
                     dl_el = dl_el.opacity(0.7);
                 }
                 card = card.child(dl_el);
