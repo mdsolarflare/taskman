@@ -135,6 +135,21 @@ pub struct ThemeState {
     pub custom_colors: Option<ColorMap>,
 }
 
+/// Edge arrowhead rendering style shared across web and native UIs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeArrowStyle {
+    /// Plain connecting curves with no arrowheads.
+    None,
+    /// Arrowhead pointing parent → child (default).
+    #[default]
+    Right,
+    /// Arrowhead pointing child → parent.
+    Left,
+    /// Arrowheads on both ends.
+    Both,
+}
+
 /// Deadline urgency bucket relative to `Model::now_epoch_ms`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -164,6 +179,8 @@ pub struct Model {
     pub nav_filter: NavFilter,
     #[serde(default)]
     pub theme: ThemeState,
+    #[serde(default)]
+    pub edge_arrow_style: EdgeArrowStyle,
     /// User-chosen IANA zone (e.g. `"America/Los_Angeles"`), or `None` for OS/browser default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_time_zone: Option<String>,
@@ -186,6 +203,7 @@ impl Default for Model {
             selected_node_id: None,
             nav_filter: NavFilter::default(),
             theme: ThemeState::default(),
+            edge_arrow_style: EdgeArrowStyle::default(),
             display_time_zone: None,
             now_epoch_ms: None,
             error: None,

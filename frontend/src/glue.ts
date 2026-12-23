@@ -56,6 +56,7 @@ const EMPTY_SNAPSHOT: GlueSnapshot = {
     loading: true,
     nav_filter: { search: "", important: false, deadline: false, done: false },
     theme: { active: "banana-crisis" },
+    edge_arrow_style: "right",
   },
   layout: {
     nodes: {},

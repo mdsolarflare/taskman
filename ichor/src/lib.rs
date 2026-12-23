@@ -16,7 +16,7 @@ pub mod yaml;
 pub use effect::Effect;
 pub use event::Event;
 pub use model::{
-    ActiveTheme, ColorMap, DeadlineStatus, Graph, GraphNode, MODEL_VERSION, Model, NavFilter,
-    NodeInput, ThemeState,
+    ActiveTheme, ColorMap, DeadlineStatus, EdgeArrowStyle, Graph, GraphNode, MODEL_VERSION, Model,
+    NavFilter, NodeInput, ThemeState,
 };
 pub use update::update;

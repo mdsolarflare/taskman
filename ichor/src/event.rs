@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ActiveTheme, ColorMap, NavFilter, NodeInput};
+use crate::model::{ActiveTheme, ColorMap, EdgeArrowStyle, NavFilter, NodeInput};
 
 /// Every state transition enters [`crate::update`] as one `Event`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +59,8 @@ pub enum Event {
     SwitchTheme { id: ActiveTheme },
     /// Save a custom 12-color palette and activate the custom theme.
     SaveCustomTheme { colors: ColorMap },
+    /// Choose how edge arrowheads render in both UIs.
+    SetEdgeArrowStyle { style: EdgeArrowStyle },
     /// Set or clear the display IANA time zone preference.
     SetDisplayTimeZone {
         #[serde(default)]

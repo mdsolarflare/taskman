@@ -18,7 +18,7 @@
 
 // AUTO-STAMPED by gen-revision.ts - do not edit by hand.
 const BUILD_ID =
-  "52418079eb5756e17a5a936667484d30f24f24cf3b33f693d66cee9ae58eb451";
+  "f571e565c16be5a4965d65d2aa77836890ea5e96536a7b0614bd6b3bb2acf8da";
 
 importScripts("./dist/cache-manifest.js");
 

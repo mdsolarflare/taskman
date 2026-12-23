@@ -5,8 +5,8 @@ use gpui::{
     MouseMoveEvent, ParentElement, PathBuilder, Pixels, ScrollEvent, StatefulInteractiveElement,
     Styled, canvas, div, point, px,
 };
-use ichor::Event;
 use ichor::layout::LayoutResult;
+use ichor::{EdgeArrowStyle, Event};
 
 use crate::app::{NODE_WIDTH, TaskmanApp};
 use crate::theme::Palette;
@@ -18,6 +18,63 @@ const SCROLL_ZOOM_OUT: f32 = 0.9;
 const BUTTON_ZOOM_STEP: f32 = 1.2;
 const BASE_FONT_SIZE: f32 = 12.0;
 const BASE_LINE_HEIGHT: f32 = 16.0;
+const ARROW_LENGTH: f32 = 12.0;
+const ARROW_HALF_WIDTH: f32 = 4.5;
+
+/// Pick the first non-zero direction vector (handles degenerate Bezier segments).
+fn non_zero_dir(candidates: [(f32, f32); 3]) -> Option<(f32, f32)> {
+    candidates
+        .into_iter()
+        .find(|&(dx, dy)| (dx * dx + dy * dy) > f32::EPSILON)
+}
+
+/// Compute the `[tip, base_left, base_right]` triangle for a filled arrowhead
+/// whose apex sits at `tip` pointing along `dir`. Returns `None` for zero or
+/// non-finite directions.
+fn arrow_triangle(
+    tip: (f32, f32),
+    dir: (f32, f32),
+    length: f32,
+    half_width: f32,
+) -> Option<[(f32, f32); 3]> {
+    let len = (dir.0 * dir.0 + dir.1 * dir.1).sqrt();
+    if !len.is_finite() || len <= f32::EPSILON {
+        return None;
+    }
+    let ux = dir.0 / len;
+    let uy = dir.1 / len;
+    let px_dir = -uy;
+    let py_dir = ux;
+    let bx = tip.0 - ux * length;
+    let by = tip.1 - uy * length;
+    Some([
+        tip,
+        (bx + px_dir * half_width, by + py_dir * half_width),
+        (bx - px_dir * half_width, by - py_dir * half_width),
+    ])
+}
+
+fn paint_arrowhead(
+    window: &mut gpui::Window,
+    tip: (f32, f32),
+    dir: (f32, f32),
+    zoom: f32,
+    color: gpui::Hsla,
+) {
+    let length = (ARROW_LENGTH * zoom).max(4.0);
+    let half_width = (ARROW_HALF_WIDTH * zoom).max(1.5);
+    let Some([a, b, c]) = arrow_triangle(tip, dir, length, half_width) else {
+        return;
+    };
+    let mut builder = PathBuilder::fill();
+    builder.move_to(point(px(a.0), px(a.1)));
+    builder.line_to(point(px(b.0), px(b.1)));
+    builder.line_to(point(px(c.0), px(c.1)));
+    builder.close();
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
 
 /// Compute new `(viewport_x, viewport_y, zoom)` pivoting around `(mouse_x, mouse_y)` in
 /// canvas-local coordinates. Returns `None` when `dy == 0.0` or zoom is already clamped.
@@ -77,8 +134,9 @@ pub fn render(
     let is_empty = app.model.graph.nodes.is_empty();
     let first_root = app.model.graph.root_ids.first().copied();
 
-    // Clone edge segment endpoints for the paint closure.
+    // Clone edge segment endpoints and style for the paint closure.
     let edge_color = p.edge_color;
+    let arrow_style = app.model.edge_arrow_style;
     let edge_paths: Vec<(f32, f32, f32, f32)> = layout
         .edges
         .iter()
@@ -354,6 +412,39 @@ pub fn render(
                                 if let Ok(path) = builder.build() {
                                     window.paint_path(path, edge_color);
                                 }
+
+                                let draw_start = matches!(
+                                    arrow_style,
+                                    EdgeArrowStyle::Left | EdgeArrowStyle::Both
+                                );
+                                let draw_end = matches!(
+                                    arrow_style,
+                                    EdgeArrowStyle::Right | EdgeArrowStyle::Both
+                                );
+                                if draw_start
+                                    && let Some((tx, ty)) = non_zero_dir([
+                                        (mid - sx1, 0.0),
+                                        (mid - sx1, sy2 - sy1),
+                                        (sx2 - sx1, sy2 - sy1),
+                                    ])
+                                {
+                                    paint_arrowhead(
+                                        window,
+                                        (sx1, sy1),
+                                        (-tx, -ty),
+                                        zoom,
+                                        edge_color,
+                                    );
+                                }
+                                if draw_end
+                                    && let Some((tx, ty)) = non_zero_dir([
+                                        (sx2 - mid, 0.0),
+                                        (sx2 - mid, sy2 - sy1),
+                                        (sx2 - sx1, sy2 - sy1),
+                                    ])
+                                {
+                                    paint_arrowhead(window, (sx2, sy2), (tx, ty), zoom, edge_color);
+                                }
                             }
                         },
                     )
@@ -592,5 +683,30 @@ mod tests {
             apply_pan_move(anchor, 150.0, 240.0, true),
             Some((60.0, 20.0))
         );
+    }
+
+    #[test]
+    fn arrow_triangle_points_along_direction_and_rejects_degenerate() {
+        let [tip, b1, b2] = arrow_triangle((10.0, 5.0), (2.0, 0.0), 12.0, 4.5).unwrap();
+        assert_eq!(tip, (10.0, 5.0));
+        assert!((b1.0 - (-2.0)).abs() < 1e-5 && (b1.1 - 9.5).abs() < 1e-5);
+        assert!((b2.0 - (-2.0)).abs() < 1e-5 && (b2.1 - 0.5).abs() < 1e-5);
+
+        let [ltip, lb1, lb2] = arrow_triangle((10.0, 5.0), (-1.0, 0.0), 12.0, 4.5).unwrap();
+        assert_eq!(ltip, (10.0, 5.0));
+        assert!((lb1.0 - 22.0).abs() < 1e-5 && (lb1.1 - 0.5).abs() < 1e-5);
+        assert!((lb2.0 - 22.0).abs() < 1e-5 && (lb2.1 - 9.5).abs() < 1e-5);
+
+        assert_eq!(arrow_triangle((0.0, 0.0), (0.0, 0.0), 12.0, 4.5), None);
+        assert_eq!(arrow_triangle((0.0, 0.0), (f32::NAN, 1.0), 12.0, 4.5), None);
+    }
+
+    #[test]
+    fn non_zero_dir_falls_back_past_zero_vectors() {
+        assert_eq!(
+            non_zero_dir([(0.0, 0.0), (0.0, 10.0), (5.0, 5.0)]),
+            Some((0.0, 10.0))
+        );
+        assert_eq!(non_zero_dir([(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]), None);
     }
 }
