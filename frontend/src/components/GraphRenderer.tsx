@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Graph, GraphNode, LayoutResult } from "../types/graph.ts";
+import type {
+  EdgeArrowStyle,
+  Graph,
+  GraphNode,
+  LayoutResult,
+} from "../types/graph.ts";
 import { instantToWall } from "./dateMath.ts";
 
 // ---------------------------------------------------------------------------
@@ -98,6 +103,8 @@ interface GraphRendererProps {
   shortcutsEnabled?: boolean;
   /** Zone deadlines display in (stored data stays UTC). */
   displayTimeZone: string;
+  /** Edge arrowhead rendering style (defaults to "right"). */
+  edgeArrowStyle?: EdgeArrowStyle;
 }
 
 interface Viewport {
@@ -183,6 +190,7 @@ export default function GraphRenderer({
   centerResetKey = 0,
   shortcutsEnabled = true,
   displayTimeZone,
+  edgeArrowStyle = "right",
 }: GraphRendererProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [svgEl, setSvgEl] = useState<SVGSVGElement | null>(null);
@@ -768,7 +776,7 @@ export default function GraphRenderer({
             markerHeight="6"
             refX="8"
             refY="3"
-            orient="auto"
+            orient="auto-start-reverse"
           >
             <polygon points="0 0, 8 3, 0 6" fill={colors.edge} />
           </marker>
@@ -814,6 +822,14 @@ export default function GraphRenderer({
             const x2 = toPos.x;
             const y2 = toPos.y + toPos.height / 2;
             const midX = (x1 + x2) / 2;
+            const markerStart =
+              edgeArrowStyle === "left" || edgeArrowStyle === "both"
+                ? "url(#arrowhead)"
+                : undefined;
+            const markerEnd =
+              edgeArrowStyle === "right" || edgeArrowStyle === "both"
+                ? "url(#arrowhead)"
+                : undefined;
 
             return (
               <path
@@ -822,7 +838,8 @@ export default function GraphRenderer({
                 fill="none"
                 stroke={colors.edge}
                 strokeWidth={1.5}
-                markerEnd="url(#arrowhead)"
+                markerStart={markerStart}
+                markerEnd={markerEnd}
                 style={{ transition: "stroke 0.15s" }}
               />
             );

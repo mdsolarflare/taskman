@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, AppContext, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
     Render, StatefulInteractiveElement, Styled, Window, div, px, rems, svg,
 };
-use ichor::Event;
+use ichor::{EdgeArrowStyle, Event};
 
 use crate::app::TaskmanApp;
 use crate::theme::{Palette, theme_label};
@@ -288,6 +288,7 @@ pub fn render_menu_overlay(
         return None;
     }
     let active_theme_label = theme_label(app.model.theme.active);
+    let active_arrow_style = app.model.edge_arrow_style;
     Some(
         div()
             .id("menu-backdrop")
@@ -298,7 +299,7 @@ pub fn render_menu_overlay(
                 this.menu_open = false;
                 cx.notify();
             }))
-            .child(render_menu(p, active_theme_label, cx))
+            .child(render_menu(p, active_theme_label, active_arrow_style, cx))
             .into_any_element(),
     )
 }
@@ -328,6 +329,42 @@ fn menu_item(
         .into_any_element()
 }
 
+fn arrow_menu_item(
+    id: &'static str,
+    symbol: &'static str,
+    label: &'static str,
+    style: EdgeArrowStyle,
+    active: bool,
+    p: &Palette,
+    cx: &mut Context<TaskmanApp>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .px(px(12.0))
+        .py(px(7.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .text_xs()
+        .font_weight(if active {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::NORMAL
+        })
+        .text_color(if active { p.accent } else { p.text_primary })
+        .cursor_pointer()
+        .hover(|s| s.bg(p.bg_primary))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.menu_open = false;
+            this.dispatch(Event::SetEdgeArrowStyle { style }, cx);
+        }))
+        .child(format!("{symbol}  {label}"))
+        .children(active.then_some("✓"))
+        .into_any_element()
+}
+
 fn section_label(text: &'static str, p: &Palette) -> AnyElement {
     div()
         .px(px(12.0))
@@ -343,6 +380,7 @@ fn section_label(text: &'static str, p: &Palette) -> AnyElement {
 fn render_menu(
     p: &Palette,
     active_theme_label: &'static str,
+    active_arrow_style: EdgeArrowStyle,
     cx: &mut Context<TaskmanApp>,
 ) -> AnyElement {
     div()
@@ -402,6 +440,49 @@ fn render_menu(
                         this.theme_modal_open = true;
                         cx.notify();
                     },
+                    cx,
+                )),
+        )
+        .child(
+            div()
+                .py(px(4.0))
+                .border_b_1()
+                .border_color(p.border_color)
+                .child(section_label("EDGE ARROWS", p))
+                .child(arrow_menu_item(
+                    "menu-arrow-right",
+                    "→",
+                    "Right",
+                    EdgeArrowStyle::Right,
+                    active_arrow_style == EdgeArrowStyle::Right,
+                    p,
+                    cx,
+                ))
+                .child(arrow_menu_item(
+                    "menu-arrow-left",
+                    "←",
+                    "Left",
+                    EdgeArrowStyle::Left,
+                    active_arrow_style == EdgeArrowStyle::Left,
+                    p,
+                    cx,
+                ))
+                .child(arrow_menu_item(
+                    "menu-arrow-both",
+                    "↔",
+                    "Both",
+                    EdgeArrowStyle::Both,
+                    active_arrow_style == EdgeArrowStyle::Both,
+                    p,
+                    cx,
+                ))
+                .child(arrow_menu_item(
+                    "menu-arrow-none",
+                    "—",
+                    "None",
+                    EdgeArrowStyle::None,
+                    active_arrow_style == EdgeArrowStyle::None,
+                    p,
                     cx,
                 )),
         )

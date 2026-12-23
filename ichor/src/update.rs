@@ -244,6 +244,11 @@ pub fn update(model: &mut Model, event: Event) -> Vec<Effect> {
             persist_vec(model)
         }
 
+        Event::SetEdgeArrowStyle { style } => {
+            model.edge_arrow_style = style;
+            persist_vec(model)
+        }
+
         Event::SetDisplayTimeZone { time_zone } => {
             model.display_time_zone = time_zone.filter(|tz| !tz.trim().is_empty());
             persist_vec(model)
@@ -264,7 +269,7 @@ pub fn update(model: &mut Model, event: Event) -> Vec<Effect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ColorMap, NavFilter, NodeInput};
+    use crate::model::{ColorMap, EdgeArrowStyle, NavFilter, NodeInput};
 
     fn sample_colors() -> ColorMap {
         ColorMap {
@@ -632,5 +637,49 @@ mod tests {
             reloaded.graph.get_node(1).unwrap().parent_ids,
             Some(vec![2])
         );
+    }
+
+    #[test]
+    fn edge_arrow_style_defaults_updates_and_roundtrips() {
+        let model = Model::default();
+        assert_eq!(model.edge_arrow_style, EdgeArrowStyle::Right);
+
+        // Older persisted JSON without `edge_arrow_style` defaults to Right.
+        let legacy_json = serde_json::json!({
+            "version": 1,
+            "graph": { "nodes": [], "adjacency": {}, "reverse_adjacency": {}, "root_ids": [] },
+            "dirty": false,
+            "loading": false,
+            "nav_filter": { "search": "", "important": false, "deadline": false, "done": false },
+            "theme": { "active": "banana-crisis" }
+        })
+        .to_string();
+        let mut legacy = Model {
+            edge_arrow_style: EdgeArrowStyle::None,
+            ..Default::default()
+        };
+        update(&mut legacy, Event::Hydrate { json: legacy_json });
+        assert_eq!(legacy.edge_arrow_style, EdgeArrowStyle::Right);
+
+        let cases = [
+            (EdgeArrowStyle::None, "none"),
+            (EdgeArrowStyle::Right, "right"),
+            (EdgeArrowStyle::Left, "left"),
+            (EdgeArrowStyle::Both, "both"),
+        ];
+        let mut active = Model::default();
+        for (style, wire) in cases {
+            let fx = update(&mut active, Event::SetEdgeArrowStyle { style });
+            assert_eq!(active.edge_arrow_style, style);
+            let Some(Effect::Persist { json }) = fx.into_iter().next() else {
+                panic!("expected Persist effect for {wire}");
+            };
+            let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed["edge_arrow_style"], wire);
+
+            let mut reloaded = Model::default();
+            update(&mut reloaded, Event::Hydrate { json });
+            assert_eq!(reloaded.edge_arrow_style, style);
+        }
     }
 }

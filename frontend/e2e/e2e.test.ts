@@ -1415,3 +1415,105 @@ test("modals/menu Escape dismissal, root-delete guard, shortcut gating, and empt
     await close();
   }
 });
+
+test("edge arrow style selector updates SVG markers and persists across reload", async () => {
+  const { conn, close } = await startTestSession();
+  try {
+    await waitForApp(conn, { wasmReady: true });
+    await conn.evaluate("localStorage.clear()");
+    await conn.evaluate("location.reload()");
+    await waitForApp(conn, { wasmReady: true });
+
+    const readEdgeState = () =>
+      conn.evaluate(`(() => {
+        const marker = document.querySelector('svg marker#arrowhead');
+        const paths = [...document.querySelectorAll('svg g path')];
+        return {
+          orient: marker?.getAttribute('orient') ?? null,
+          count: paths.length,
+          starts: paths.map((p) => p.getAttribute('marker-start')),
+          ends: paths.map((p) => p.getAttribute('marker-end')),
+          stored: JSON.parse(localStorage.getItem('taskman_model') ?? '{}').edge_arrow_style ?? null,
+        };
+      })()`) as Promise<{
+        orient: string | null;
+        count: number;
+        starts: (string | null)[];
+        ends: (string | null)[];
+        stored: string | null;
+      }>;
+
+    // Default sample graph renders parent -> child arrowheads only.
+    const initial = await readEdgeState();
+    assert(initial.count > 0, "expected sample graph to render edges");
+    assert(
+      initial.orient === "auto-start-reverse",
+      `expected marker orient='auto-start-reverse', got ${initial.orient}`,
+    );
+    assert(
+      initial.starts.every((v) => v === null),
+      "default right style must not set marker-start",
+    );
+    assert(
+      initial.ends.every((v) => v === "url(#arrowhead)"),
+      "default right style must set marker-end on every edge",
+    );
+
+    const pickArrowOption = async (label: string) => {
+      await conn.evaluate(
+        `document.querySelector('button[title="Menu"]').click()`,
+      );
+      await conn.waitForFunction(
+        `[...document.querySelectorAll('button')].some((b) => b.getAttribute('aria-pressed') !== null && b.textContent.includes('${label}'))`,
+        5000,
+      );
+      await conn.evaluate(
+        `[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-pressed') !== null && b.textContent.includes('${label}')).click()`,
+      );
+    };
+
+    await pickArrowOption("Left");
+    await conn.waitForFunction(
+      `[...document.querySelectorAll('svg g path')].every((p) => p.getAttribute('marker-start') === 'url(#arrowhead)' && p.getAttribute('marker-end') === null)`,
+      5000,
+    );
+    assert(
+      (await readEdgeState()).stored === "left",
+      "left style not persisted",
+    );
+
+    await pickArrowOption("Both");
+    await conn.waitForFunction(
+      `[...document.querySelectorAll('svg g path')].every((p) => p.getAttribute('marker-start') === 'url(#arrowhead)' && p.getAttribute('marker-end') === 'url(#arrowhead)')`,
+      5000,
+    );
+    assert(
+      (await readEdgeState()).stored === "both",
+      "both style not persisted",
+    );
+
+    await pickArrowOption("None");
+    await conn.waitForFunction(
+      `[...document.querySelectorAll('svg g path')].every((p) => p.getAttribute('marker-start') === null && p.getAttribute('marker-end') === null)`,
+      5000,
+    );
+    assert(
+      (await readEdgeState()).stored === "none",
+      "none style not persisted",
+    );
+
+    // Verify reload preserves the persisted "none" setting.
+    await conn.evaluate("location.reload()");
+    await waitForApp(conn, { wasmReady: true });
+    const reloaded = await readEdgeState();
+    assert(reloaded.count > 0, "expected edges after reload");
+    assert(
+      reloaded.stored === "none" &&
+        reloaded.starts.every((v) => v === null) &&
+        reloaded.ends.every((v) => v === null),
+      `expected 'none' style after reload, got ${JSON.stringify(reloaded)}`,
+    );
+  } finally {
+    await close();
+  }
+});

@@ -9,7 +9,7 @@ import GraphRenderer from "./components/GraphRenderer.tsx";
 import EditNodeModal from "./components/EditNodeModal.tsx";
 import { browserTimeZone } from "./hooks/useDisplayTimeZone.ts";
 import DeleteNodeDialog from "./components/DeleteNodeDialog.tsx";
-import type { GraphNode, NavFilter } from "./types/graph.ts";
+import type { EdgeArrowStyle, GraphNode, NavFilter } from "./types/graph.ts";
 import {
   dispatch,
   getSnapshot,
@@ -36,6 +36,17 @@ import "./themes.css";
 // ---------------------------------------------------------------------------
 
 const SAMPLE_URL = "./sample.yaml";
+
+const EDGE_ARROW_OPTIONS: {
+  style: EdgeArrowStyle;
+  label: string;
+  symbol: string;
+}[] = [
+  { style: "right", label: "Right", symbol: "→" },
+  { style: "left", label: "Left", symbol: "←" },
+  { style: "both", label: "Both", symbol: "↔" },
+  { style: "none", label: "None", symbol: "—" },
+];
 
 // ---------------------------------------------------------------------------
 // Component
@@ -622,6 +633,66 @@ function App() {
                   {activeThemeLabel}
                 </button>
               </div>
+              <div
+                style={{
+                  padding: "8px 0",
+                  borderBottom: `1px solid ${c["--border-color"]}`,
+                }}
+              >
+                <div
+                  style={{
+                    padding: "4px 12px 6px",
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: c["--text-secondary"],
+                    textTransform: "uppercase",
+                    letterSpacing: 0.5,
+                  }}
+                >
+                  Edge Arrows
+                </div>
+                {EDGE_ARROW_OPTIONS.map(({ style, label, symbol }) => {
+                  const active = model.edge_arrow_style === style;
+                  return (
+                    <button
+                      key={style}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        dispatch({ type: "set_edge_arrow_style", style });
+                        setMenuOpen(false);
+                      }}
+                      style={{
+                        ...menuItemStyle,
+                        justifyContent: "space-between",
+                        fontWeight: active ? 600 : 400,
+                        color: active ? c["--accent"] : c["--text-primary"],
+                      }}
+                      onMouseEnter={(e) =>
+                        (e.currentTarget.style.background = c["--bg-primary"])
+                      }
+                      onMouseLeave={(e) =>
+                        (e.currentTarget.style.background = "transparent")
+                      }
+                    >
+                      <span>
+                        <span
+                          style={{
+                            display: "inline-block",
+                            width: 18,
+                            marginRight: 8,
+                            opacity: active ? 1 : 0.6,
+                          }}
+                        >
+                          {symbol}
+                        </span>
+                        {label}
+                      </span>
+                      {active && <span aria-hidden="true">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
               <div style={{ padding: "8px 0" }}>
                 <div
                   style={{
@@ -1153,6 +1224,7 @@ function App() {
                 centerResetKey={centerResetKey}
                 shortcutsEnabled={!anyModalOpen}
                 displayTimeZone={displayTimeZone}
+                edgeArrowStyle={model.edge_arrow_style}
               />
             </>
           ) : (

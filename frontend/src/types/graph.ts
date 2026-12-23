@@ -103,6 +103,8 @@ export interface ThemeState {
   custom_colors?: ColorMap;
 }
 
+export type EdgeArrowStyle = "none" | "right" | "left" | "both";
+
 export interface Model {
   version: number;
   graph: Graph;
@@ -112,6 +114,7 @@ export interface Model {
   selected_node_id?: number;
   nav_filter: NavFilter;
   theme: ThemeState;
+  edge_arrow_style: EdgeArrowStyle;
   display_time_zone?: string;
   now_epoch_ms?: number;
   error?: string;
@@ -146,6 +149,7 @@ export type AppEvent =
   | { type: "set_nav_filter"; filter: NavFilter }
   | { type: "switch_theme"; id: ActiveTheme }
   | { type: "save_custom_theme"; colors: ColorMap }
+  | { type: "set_edge_arrow_style"; style: EdgeArrowStyle }
   | { type: "set_display_time_zone"; time_zone?: string }
   | { type: "set_now"; epoch_ms: number }
   | { type: "dismiss_error" };
