@@ -140,16 +140,24 @@ fn window_control_button(
 ) -> AnyElement {
     div()
         .id(id)
+        .group(id)
         .w(px(46.0))
         .h_full()
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .text_color(p.text_primary)
         .window_control_area(area)
-        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-        .child(svg().data(icon_svg).size(px(10.0)))
+        .hover(move |s| s.bg(hover_bg))
+        .child(
+            // GPUI's `svg()` reads its own `style.text.color`, not the parent's
+            // inherited text style, so color must be set directly on `svg()`.
+            svg()
+                .data(icon_svg)
+                .size(px(10.0))
+                .text_color(p.text_primary)
+                .group_hover(id, move |s| s.text_color(hover_fg)),
+        )
         .into_any_element()
 }
 
