@@ -67,8 +67,9 @@ inline justification (see the two `too_many_arguments` allows on the
 
 ## Repo Hygiene
 
-- Never commit, push, or rewrite history unless explicitly asked - the
-  user manages all commits.
+- Agents may commit and push to remote feature branches, and must always open
+  a Draft PR (`gh pr create --draft`). Never push directly to `main`, merge
+  PRs, or rewrite history unless explicitly asked.
 - Never read, print, or commit secrets; leave `.env` and credential files
   alone.
 - Build outputs: `frontend/public/dist/` and `ichor/pkg/` are gitignored

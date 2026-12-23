@@ -429,7 +429,7 @@ impl Render for TaskmanApp {
             .bg(palette.bg_primary)
             .text_color(palette.text_primary)
             .relative()
-            .child(top_bar::render(self, &palette, cx))
+            .child(top_bar::render(self, &palette, window, cx))
             .child(
                 div()
                     .flex()

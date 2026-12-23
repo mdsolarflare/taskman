@@ -20,6 +20,7 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some("Taskman".into()),
+                        appears_transparent: cfg!(target_os = "windows"),
                         ..Default::default()
                     }),
                     ..Default::default()
