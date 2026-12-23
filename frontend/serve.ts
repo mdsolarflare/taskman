@@ -14,34 +14,10 @@
  * http://localhost:8000/.
  */
 
+import { fileURLToPath } from "node:url";
 import { serveStaticDir } from "./e2e/serve.ts";
 
-/**
- * Convert a URL pathname (file://-style) to a Windows-native path.
- * Written without literal backslashes (String.fromCharCode(92)) so no
- * editor/transcript layer can mangle the escapes - semantics identical to
- * the same helper in e2e/test_server.ts.
- */
-const BS = String.fromCharCode(92); // backslash
-const MSYS_PATH = new RegExp("^/([c-z])/(.*)", "i");
-const URL_DRIVE_PATH = new RegExp("^/([a-z]):/(.*)", "i");
-
-function toWindowsPath(p: string): string {
-  // /c/Users/x/... → C:\Users\x\...   (MSYS/git-bash form)
-  const m = p.match(MSYS_PATH);
-  if (m) {
-    return `${m[1].toUpperCase()}:${m[2].split("/").join(BS)}`;
-  }
-  // /C:/Users/x/... → C:\Users\x\... (URL.pathname form - the leading
-  // slash is an artifact of URL.pathname, not a real path segment)
-  const w = p.match(URL_DRIVE_PATH);
-  if (w) {
-    return `${w[1].toUpperCase()}:${BS}${w[2].split("/").join(BS)}`;
-  }
-  return p;
-}
-
-const root = toWindowsPath(new URL("./public/", import.meta.url).pathname);
+const root = fileURLToPath(new URL("./public/", import.meta.url));
 
 // --port NNNN flag or TASKMAN_PORT env; default 8000 (see header comment
 // for why the port must be stable per dev machine).

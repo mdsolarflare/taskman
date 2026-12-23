@@ -15,33 +15,29 @@ import {
   deepStrictEqual as assertEquals,
   ok as assert,
 } from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
-import { CdpSession, openBrowserPage } from "./cdp.ts";
-import { serveStaticDir } from "./serve.ts";
+import { fileURLToPath } from "node:url";
+import {
+  CdpSession,
+  findBrowserExecutable,
+  makeTempProfileDir,
+  openBrowserPage,
+} from "./cdp.ts";
+import { normalizeRootPath, serveStaticDir } from "./serve.ts";
 
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
 
-/** Convert a URL pathname (MSYS-style) to a Windows-native absolute path. */
-function toWindowsPath(p: string): string {
-  // /c/Users/x/... → C:\Users\x\...   (MSYS/git-bash form)
-  const m = p.match(/^\/([c-z])\/(.*)/i);
-  if (m) return `${m[1].toUpperCase()}:${m[2].replace(/\//g, "\\")}`;
-  // /C:/Users/x/... → C:\Users\x\...  (file:// URL pathname form - the
-  // leading slash is an artifact of URL.pathname, not a real path segment)
-  const w = p.match(/^\/([a-z]):\/(.*)/i);
-  if (w) return `${w[1].toUpperCase()}:\\${w[2].replace(/\//g, "\\")}`;
-  return p;
-}
-
-const PUBLIC =
+const PUBLIC = normalizeRootPath(
   process.env.E2E_PUBLIC ??
-  toWindowsPath(new URL("../public/", import.meta.url).pathname);
+    fileURLToPath(new URL("../public/", import.meta.url)),
+);
 
 /** buildId from the build's cache-manifest.js - the SW cache name embeds it. */
 function cacheManifestBuildId(): string {
-  const src = readFileSync(`${PUBLIC}\\dist\\cache-manifest.js`, "utf8");
+  const src = readFileSync(join(PUBLIC, "dist", "cache-manifest.js"), "utf8");
   const m = src.match(/self\.CACHE_MANIFEST = (\{[\s\S]*?\});/);
   if (!m) throw new Error("cache-manifest.js has no CACHE_MANIFEST object");
   return (JSON.parse(m[1]) as { buildId: string }).buildId;
@@ -54,7 +50,7 @@ function cacheManifestBuildId(): string {
  * old build forever (the bug this assertion guards against).
  */
 function stampedSwBuildId(): string {
-  const src = readFileSync(`${PUBLIC}\\sw.js`, "utf8");
+  const src = readFileSync(join(PUBLIC, "sw.js"), "utf8");
   const m = src.match(/const BUILD_ID =\s*"([0-9a-f]{64})"/);
   if (!m) {
     throw new Error(
@@ -81,11 +77,11 @@ async function startTestSession(): Promise<TestSession> {
     process.env.E2E_CHROME_WS ?? (await tryGetExistingDebugger(9222));
 
   if (!browserWs) {
-    const launchedPort = await launchEdgeHeadless();
+    const launchedPort = await launchBrowserHeadless();
     browserWs = await tryGetExistingDebugger(launchedPort);
     if (!browserWs) {
       await server.close();
-      throw new Error(`Edge debug port ${launchedPort} never came up`);
+      throw new Error(`Browser debug port ${launchedPort} never came up`);
     }
   }
 
@@ -95,7 +91,7 @@ async function startTestSession(): Promise<TestSession> {
     close: async () => {
       await close();
       await server.close();
-      // If we spawned our own Edge we leave it running - the profile dir is
+      // If we spawned our own browser we leave it running - the profile dir is
       // trade-off for 0-dependency test isolation (reuse is safe).
     },
     goOffline: () => server.goOffline(),
@@ -137,19 +133,16 @@ async function tryGetExistingDebugger(
   }
 }
 
-async function launchEdgeHeadless(): Promise<number> {
+async function launchBrowserHeadless(): Promise<number> {
   const port = 9222;
-  // We do NOT pass 'about:blank'. Passing a URL makes Edge enter '--dump-dom'
-  // behavior (single-page exit: the debug port vanishes).
-  const stamp = Date.now();
-  const localAppData =
-    process.env.LOCALAPPDATA ??
-    `C:\\Users\\${process.env.USERNAME}\\AppData\\Local`;
-  const profileDir = `${localAppData}\\taskman-e2e-edge-${stamp}`;
+  // We do NOT pass 'about:blank'. Passing a URL makes Chromium/Edge enter
+  // '--dump-dom' behavior (single-page exit: the debug port vanishes).
+  const browserPath = findBrowserExecutable();
+  const profileDir = makeTempProfileDir("taskman-e2e-browser");
 
   // Pipe stderr so we can capture the log for diagnostics if launch fails.
   const proc = spawn(
-    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+    browserPath,
     [
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profileDir}`,
@@ -159,21 +152,21 @@ async function launchEdgeHeadless(): Promise<number> {
     { stdio: ["ignore", "ignore", "pipe"] },
   );
 
-  // Edge is intentionally left running after the tests (profile-dir reuse
+  // Browser is intentionally left running after the tests (profile-dir reuse
   // trade-off), but a Node child handle with a piped stderr holds the
   // event loop open - the runner would hang after reporting results.
   // unref() lets Node exit while data events still flow during the poll.
   proc.unref();
   proc.stderr!.unref();
 
-  // Drain stderr chunks so the pipe never fills and blocks Edge.
+  // Drain stderr chunks so the pipe never fills and blocks the browser.
   const stderrChunks: string[] = [];
   const dec = new TextDecoder();
   proc.stderr!.on("data", (c: Buffer) => {
     stderrChunks.push(dec.decode(c));
   });
 
-  // Edge's first-run init on Windows can take 10-15s; poll generously.
+  // First-run init on Windows can take 10-15s; poll generously.
   const maxTries = 75; // 75 * 400ms = 30s
   for (let i = 0; i < maxTries; i++) {
     await new Promise((r) => setTimeout(r, 400));
@@ -190,9 +183,10 @@ async function launchEdgeHeadless(): Promise<number> {
   }
   proc.kill();
   throw new Error(
-    `Edge did not start debugging on port ${port} after ${maxTries * 400}ms\n` +
-      `Edge stderr:\n${
-        stderrChunks.join("").slice(-2000) || "(no Edge stderr output captured)"
+    `Browser (${browserPath}) did not start debugging on port ${port} after ${maxTries * 400}ms\n` +
+      `Browser stderr:\n${
+        stderrChunks.join("").slice(-2000) ||
+        "(no browser stderr output captured)"
       }`,
   );
 }
@@ -200,6 +194,27 @@ async function launchEdgeHeadless(): Promise<number> {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+test("static server: directory fallback, 400 on bad escape, 403 on traversal", async () => {
+  const server = serveStaticDir(PUBLIC);
+  try {
+    const dirRes = await fetch(`${server.url}icons`);
+    assertEquals(dirRes.status, 200);
+    assertEquals(dirRes.headers.get("content-type"), "text/html");
+
+    const badEscape = await fetch(`${server.url}%E0%A4%A`);
+    assertEquals(badEscape.status, 400);
+
+    const traversal = await fetch(`${server.url}..%2Fpackage.json`);
+    assertEquals(traversal.status, 403);
+
+    // Double-dot inside a filename is not path traversal (falls through to SPA).
+    const doubleDot = await fetch(`${server.url}v1..2.txt`);
+    assertEquals(doubleDot.status, 200);
+  } finally {
+    await server.close();
+  }
+});
 
 test("app boots, WASM ready, sample graph renders", async () => {
   const { conn, close } = await startTestSession();
@@ -406,14 +421,12 @@ test("custom theme: editor colors are applied, persisted, and survive reload", a
       accent: getComputedStyle(document.documentElement)
         .getPropertyValue('--accent')
         .trim(),
-      lsTheme: localStorage.getItem('taskman_theme'),
-      lsCustom: localStorage.getItem('taskman_custom_colors'),
+      lsModel: localStorage.getItem('taskman_model'),
       styleTag: document.getElementById('taskman-custom-theme')?.textContent ?? null,
     }))()`)) as {
       dataTheme: string | null;
       accent: string;
-      lsTheme: string | null;
-      lsCustom: string | null;
+      lsModel: string | null;
       styleTag: string | null;
     };
 
@@ -426,17 +439,16 @@ test("custom theme: editor colors are applied, persisted, and survive reload", a
       `--accent computed to ${afterSave.accent}, expected the typed #ab05cd - ` +
         `the custom theme saved the wrong palette`,
     );
+    const savedModel = JSON.parse(afterSave.lsModel ?? "{}") as {
+      theme?: { active?: string; custom_colors?: Record<string, string> };
+    };
     assert(
-      afterSave.lsTheme === "custom",
-      `localStorage taskman_theme is ${afterSave.lsTheme}, expected "custom"`,
+      savedModel.theme?.active === "custom",
+      `persisted taskman_model.theme.active is ${savedModel.theme?.active}, expected "custom"`,
     );
-    const savedColors = JSON.parse(afterSave.lsCustom ?? "{}") as Record<
-      string,
-      string
-    >;
     assert(
-      savedColors["--accent"] === "#ab05cd",
-      `persisted --accent is ${savedColors["--accent"]}, expected #ab05cd`,
+      savedModel.theme?.custom_colors?.["--accent"] === "#ab05cd",
+      `persisted --accent is ${savedModel.theme?.custom_colors?.["--accent"]}, expected #ab05cd`,
     );
     assert(
       (afterSave.styleTag ?? "").includes("--accent: #ab05cd"),
@@ -613,7 +625,9 @@ test("themes declare color-scheme matching their lightness", async () => {
 
     const schemeFor = async (theme: string): Promise<string> => {
       await conn.evaluate(
-        `localStorage.setItem('taskman_theme', ${JSON.stringify(theme)})`,
+        `localStorage.setItem('taskman_model', ${JSON.stringify(
+          JSON.stringify({ version: 1, theme: { active: theme } }),
+        )})`,
       );
       await conn.evaluate("location.reload()");
       await waitForApp(conn, { wasmReady: true });

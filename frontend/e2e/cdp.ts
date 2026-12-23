@@ -8,6 +8,10 @@
  *   (Promise resolution with per-message-id queues via `pending`)
  */
 
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
 interface CdpMessage {
   id?: number;
   method?: string;
@@ -185,4 +189,70 @@ export async function openBrowserPage(
       await conn.close();
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Cross-platform browser discovery
+// ---------------------------------------------------------------------------
+
+/**
+ * Locate a Chromium-based browser executable for headless CDP runs.
+ * Honors `E2E_BROWSER_PATH` first, then checks common Windows, macOS, and
+ * Linux install paths and `PATH`.
+ */
+export function findBrowserExecutable(): string {
+  const override = process.env.E2E_BROWSER_PATH?.trim();
+  if (override) {
+    if (!existsSync(override)) {
+      throw new Error(`E2E_BROWSER_PATH does not exist: ${override}`);
+    }
+    return override;
+  }
+
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+          "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+        ]
+      : process.platform === "darwin"
+        ? [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+          ]
+        : [
+            "/usr/bin/google-chrome",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/microsoft-edge",
+            "/snap/bin/chromium",
+          ];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+
+  const names =
+    process.platform === "win32"
+      ? ["msedge.exe", "chrome.exe"]
+      : ["google-chrome", "chromium", "chromium-browser", "microsoft-edge"];
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    for (const name of names) {
+      const full = join(dir, name);
+      if (existsSync(full)) return full;
+    }
+  }
+
+  throw new Error(
+    "No Chromium-based browser found (set E2E_BROWSER_PATH to override).",
+  );
+}
+
+/** Build a unique temporary browser profile directory path on any OS. */
+export function makeTempProfileDir(prefix: string): string {
+  return join(tmpdir(), `${prefix}-${Date.now()}`);
 }

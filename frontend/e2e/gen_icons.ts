@@ -1,31 +1,22 @@
-// One-shot: rasterize favicon.svg into PWA PNG icons via headless Edge canvas.
+// One-shot: rasterize favicon.svg into PWA PNG icons via headless Chromium canvas.
 // Run from frontend: pnpm run gen-icons
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { findBrowserExecutable, makeTempProfileDir } from "./cdp.ts";
 import { serveStaticDir } from "./serve.ts";
 
-/** Convert a URL pathname (MSYS- or file://-style) to a Windows-native path. */
-function toWindowsPath(p: string): string {
-  const m = p.match(/^\/([c-z])\/(.*)/i);
-  if (m) return `${m[1].toUpperCase()}:${m[2].replace(/\//g, "\\")}`;
-  const w = p.match(/^\/([a-z]):\/(.*)/i);
-  if (w) return `${w[1].toUpperCase()}:\\${w[2].replace(/\//g, "\\")}`;
-  return p;
-}
-
-const PUBLIC = toWindowsPath(new URL("../public/", import.meta.url).pathname);
+const PUBLIC = fileURLToPath(new URL("../public/", import.meta.url));
 
 const server = serveStaticDir(PUBLIC);
 
-// Launch Edge headless (flags only - never pass a URL)
-const stamp = Date.now();
-const localAppData =
-  process.env.LOCALAPPDATA ??
-  `C:\\Users\\${process.env.USERNAME}\\AppData\\Local`;
-const profileDir = `${localAppData}\\taskman-icon-gen-${stamp}`;
+// Launch Chromium headless (flags only - never pass a URL)
+const browserPath = findBrowserExecutable();
+const profileDir = makeTempProfileDir("taskman-icon-gen");
 const port = 9500 + Math.floor(Math.random() * 400);
 const proc = spawn(
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  browserPath,
   [
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profileDir}`,
@@ -152,12 +143,12 @@ console.log("eval result keys:", Object.keys(icons ?? {}));
 if (!icons || Object.keys(icons).length === 0) {
   throw new Error("Canvas eval returned no icons");
 }
-const outDir = `${PUBLIC}/icons`;
+const outDir = join(PUBLIC, "icons");
 await mkdir(outDir, { recursive: true });
 for (const [name, dataurl] of Object.entries(icons)) {
   const b64 = dataurl.split(",", 2)[1];
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  await writeFile(`${outDir}/${name}`, bytes);
+  await writeFile(join(outDir, name), bytes);
   console.log(`${name}: ${bytes.length} bytes`);
 }
 

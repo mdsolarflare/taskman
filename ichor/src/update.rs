@@ -547,4 +547,90 @@ mod tests {
         assert_eq!(restored.graph.root_ids, vec![1]);
         assert_eq!(restored.now_epoch_ms, Some(42));
     }
+
+    #[test]
+    fn add_root_then_remap_updates_indexes_layout_nav_and_allows_delete() {
+        // Regression guard for #41: adding a new root node and remapping it to
+        // adopt the previous root must immediately update root_ids, parent_ids,
+        // derived layout/nav, and delete eligibility without requiring reload.
+        let mut model = Model::default();
+        update(
+            &mut model,
+            Event::AddNode {
+                parent_id: None,
+                node: NodeInput {
+                    name: "Original Root".into(),
+                    ..Default::default()
+                },
+            },
+        );
+        update(
+            &mut model,
+            Event::AddNode {
+                parent_id: None,
+                node: NodeInput {
+                    name: "New Root".into(),
+                    ..Default::default()
+                },
+            },
+        );
+        assert_eq!(model.graph.root_ids, vec![1, 2]);
+
+        let fx = update(
+            &mut model,
+            Event::UpdateNode {
+                id: 2,
+                node: NodeInput {
+                    name: "New Root".into(),
+                    subtask_ids: Some(vec![1]),
+                    ..Default::default()
+                },
+            },
+        );
+        assert_eq!(model.error, None);
+        assert_eq!(model.graph.root_ids, vec![2]);
+        assert_eq!(model.graph.get_node(1).unwrap().parent_ids, Some(vec![2]));
+        assert_eq!(model.graph.adjacency.get(&2), Some(&vec![1]));
+        assert_eq!(model.graph.reverse_adjacency.get(&1), Some(&vec![2]));
+
+        let layout =
+            crate::layout::compute_layout(&model.graph, &crate::layout::LayoutConfig::default());
+        assert_eq!(layout.edges.len(), 1);
+        assert_eq!(layout.edges[0].from, 2);
+        assert_eq!(layout.edges[0].to, 1);
+        assert!(layout.nodes[&2].x < layout.nodes[&1].x);
+
+        let nav = crate::nav::build_nav_tree(&model.graph, &model.nav_filter, model.now_epoch_ms);
+        assert_eq!(nav.len(), 2);
+        assert_eq!((nav[0].id, nav[0].depth), (2, 0));
+        assert_eq!((nav[1].id, nav[1].depth), (1, 1));
+
+        // New root cannot be deleted, but the adopted former root can be.
+        update(&mut model, Event::DeleteNode { id: 2 });
+        assert!(
+            model
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("Cannot delete root"))
+        );
+        update(&mut model, Event::DismissError);
+
+        update(&mut model, Event::DeleteNode { id: 1 });
+        assert_eq!(model.error, None);
+        assert_eq!(model.graph.nodes.len(), 1);
+        assert_eq!(model.graph.root_ids, vec![2]);
+        assert_eq!(model.graph.get_node(2).unwrap().subtask_ids, None);
+
+        // Persisted payload matches post-remap+delete state on hydrate.
+        let Some(Effect::Persist { json }) = fx.into_iter().next() else {
+            panic!("expected Persist effect after remap");
+        };
+        let mut reloaded = Model::default();
+        update(&mut reloaded, Event::Hydrate { json });
+        assert_eq!(reloaded.graph.root_ids, vec![2]);
+        assert_eq!(
+            reloaded.graph.get_node(1).unwrap().parent_ids,
+            Some(vec![2])
+        );
+    }
 }
