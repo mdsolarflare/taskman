@@ -58,7 +58,8 @@ export function useDisplayTimeZone(): {
   const [timeZone, setTimeZoneState] = useState<string>(loadDisplayTimeZone);
   const [isCustom, setIsCustom] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY) !== null;
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return Boolean(raw && isValidZone(raw));
     } catch {
       return false;
     }

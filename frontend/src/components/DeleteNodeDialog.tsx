@@ -54,6 +54,8 @@ interface DeleteNodeDialogProps {
   hasChildren: boolean;
   /** Number of parents the node has */
   parentCount: number;
+  /** Whether the node is a root node (roots cannot be deleted) */
+  isRoot?: boolean;
   /** Callback when delete is confirmed */
   onConfirm: () => void;
   /** Callback when dialog is cancelled */
@@ -68,10 +70,12 @@ export default function DeleteNodeDialog({
   nodeName,
   hasChildren,
   parentCount,
+  isRoot,
   onConfirm,
   onCancel,
 }: DeleteNodeDialogProps) {
   const [confirmed, setConfirmed] = useState(false);
+  const blockedRoot = isRoot ?? parentCount === 0;
 
   // Theme-aware colors - re-read on theme switch via MutationObserver
   const [colors, setColors] = useState(readModalColors);
@@ -85,11 +89,24 @@ export default function DeleteNodeDialog({
     return () => observer.disconnect();
   }, []);
 
-  const explanation = hasChildren
-    ? `Its children will be re-mapped to all of its ${
-        parentCount > 1 ? "parents" : "parent"
-      } to preserve the graph structure.`
-    : "This will permanently remove the node from the graph.";
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    globalThis.addEventListener("keydown", handleKeyDown);
+    return () => globalThis.removeEventListener("keydown", handleKeyDown);
+  }, [onCancel]);
+
+  const explanation = blockedRoot
+    ? "Root nodes cannot be deleted because they anchor the task graph."
+    : hasChildren
+      ? `Its children will be re-mapped to all of its ${
+          parentCount > 1 ? "parents" : "parent"
+        } to preserve the graph structure.`
+      : "This will permanently remove the node from the graph.";
 
   return (
     <div
@@ -134,7 +151,9 @@ export default function DeleteNodeDialog({
               fontFamily: "system-ui, sans-serif",
             }}
           >
-            Delete "{nodeName}"?
+            {blockedRoot
+              ? `Cannot delete "${nodeName}"`
+              : `Delete "${nodeName}"?`}
           </span>
         </div>
 
@@ -148,36 +167,40 @@ export default function DeleteNodeDialog({
             fontFamily: "system-ui, sans-serif",
           }}
         >
-          This action is permanent and cannot be undone. {explanation}
+          {blockedRoot
+            ? explanation
+            : `This action is permanent and cannot be undone. ${explanation}`}
         </div>
 
         {/* Checkbox gate */}
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            fontSize: 13,
-            fontFamily: "system-ui, sans-serif",
-            color: colors.text,
-            marginBottom: 24,
-            cursor: "pointer",
-            userSelect: "none",
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={confirmed}
-            onChange={(e) => setConfirmed(e.target.checked)}
+        {!blockedRoot && (
+          <label
             style={{
-              width: 16,
-              height: 16,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              fontSize: 13,
+              fontFamily: "system-ui, sans-serif",
+              color: colors.text,
+              marginBottom: 24,
               cursor: "pointer",
-              accentColor: colors.overdue,
+              userSelect: "none",
             }}
-          />
-          I understand that this node will be permanently deleted
-        </label>
+          >
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+              style={{
+                width: 16,
+                height: 16,
+                cursor: "pointer",
+                accentColor: colors.overdue,
+              }}
+            />
+            I understand that this node will be permanently deleted
+          </label>
+        )}
 
         {/* Buttons */}
         <div
@@ -208,29 +231,32 @@ export default function DeleteNodeDialog({
               (e.currentTarget.style.background = "transparent")
             }
           >
-            Cancel
+            {blockedRoot ? "Close" : "Cancel"}
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            disabled={!confirmed}
+            disabled={blockedRoot || !confirmed}
             style={{
               padding: "6px 16px",
               fontSize: 13,
               fontWeight: 500,
               fontFamily: "system-ui, sans-serif",
-              background: confirmed ? colors.overdue : colors.border,
-              color: confirmed ? "#ffffff" : colors.textMuted,
+              background:
+                !blockedRoot && confirmed ? colors.overdue : colors.border,
+              color: !blockedRoot && confirmed ? "#ffffff" : colors.textMuted,
               border: "none",
               borderRadius: 4,
-              cursor: confirmed ? "pointer" : "not-allowed",
+              cursor: !blockedRoot && confirmed ? "pointer" : "not-allowed",
               transition: "background 0.15s",
             }}
             onMouseEnter={(e) => {
-              if (confirmed) e.currentTarget.style.background = colors.overdue;
+              if (!blockedRoot && confirmed)
+                e.currentTarget.style.background = colors.overdue;
             }}
             onMouseLeave={(e) => {
-              if (confirmed) e.currentTarget.style.background = colors.overdue;
+              if (!blockedRoot && confirmed)
+                e.currentTarget.style.background = colors.overdue;
             }}
           >
             Delete

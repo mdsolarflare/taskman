@@ -204,7 +204,7 @@ export default function NavigationPanel({
             active={filterDone}
             onClick={() => setFilterDone(!filterDone)}
             label="✓"
-            title="Filter completed tasks"
+            title="Hide completed tasks"
             colors={c}
           />
         </div>
@@ -224,7 +224,9 @@ export default function NavigationPanel({
           const node = graph.nodes.find((n) => n.id === id);
           if (!node) return null;
           const isSelected = selectedNodeId === node.id;
-          const paddingLeft = BASE_PADDING + depth * DEPTH_INDENT;
+          const baseIndent = BASE_PADDING + depth * DEPTH_INDENT;
+          const borderLeftWidth = isSelected ? 3 : depth > 0 ? 1 : 0;
+          const paddingLeft = Math.max(0, baseIndent - borderLeftWidth);
 
           return (
             <button
@@ -238,13 +240,24 @@ export default function NavigationPanel({
                 display: "flex",
                 alignItems: "center",
                 width: "100%",
-                padding: `6px ${isSelected ? 9 : paddingLeft}px`,
-                paddingLeft: isSelected ? 9 : paddingLeft,
+                paddingTop: 6,
+                paddingBottom: 6,
+                paddingLeft,
+                paddingRight: BASE_PADDING,
                 fontSize: 13,
                 fontFamily: "system-ui, -apple-system, sans-serif",
                 color: isSelected ? c["--text-primary"] : c["--text-secondary"],
                 background: isSelected ? c["--bg-primary"] : "transparent",
-                border: "none",
+                borderTop: "none",
+                borderRight: "none",
+                borderBottom: "none",
+                borderLeftStyle: borderLeftWidth > 0 ? "solid" : "none",
+                borderLeftWidth,
+                borderLeftColor: isSelected
+                  ? c["--accent"]
+                  : depth > 0
+                    ? c["--border-color"]
+                    : "transparent",
                 textAlign: "left",
                 cursor: "pointer",
                 borderRadius: 0,
@@ -252,18 +265,6 @@ export default function NavigationPanel({
                 whiteSpace: "nowrap",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
-                borderLeft: isSelected
-                  ? `3px solid ${c["--accent"]}`
-                  : "3px solid transparent",
-                // Vertical connector line for nested items
-                borderLeftStyle: depth > 0 && !isSelected ? "solid" : undefined,
-                borderLeftColor:
-                  depth > 0 && !isSelected
-                    ? c["--border-color"]
-                    : isSelected
-                      ? c["--accent"]
-                      : "transparent",
-                borderLeftWidth: depth > 0 ? 1 : isSelected ? 3 : 0,
                 boxSizing: "border-box",
               }}
               onMouseEnter={(e) => {

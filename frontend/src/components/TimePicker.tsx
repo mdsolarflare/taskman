@@ -41,6 +41,8 @@ interface WheelColumnProps {
   colors: TimePickerColors;
   /** Set from the parent when the popover value changes (external sync). */
   listRef: React.RefObject<HTMLDivElement | null>;
+  /** Tracks active wheel/momentum scrolling so external sync does not fight it. */
+  scrollingRef: React.RefObject<boolean>;
   /** Unit name for the stepper aria-labels ("hours" / "minutes"). */
   unit: string;
 }
@@ -58,6 +60,7 @@ function WheelColumn({
   ariaLabel,
   colors,
   listRef,
+  scrollingRef,
   unit,
 }: WheelColumnProps) {
   // Native scroll listener: React's delegated onScroll misses non-bubbling
@@ -65,14 +68,30 @@ function WheelColumn({
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearScrolling = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      scrollingRef.current = false;
+    };
     const onScroll = () => {
+      scrollingRef.current = true;
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      idleTimer = setTimeout(clearScrolling, 150);
       const idx = Math.round(el.scrollTop / ROW_H);
       const v = values[Math.min(Math.max(idx, 0), values.length - 1)];
       if (v !== selected) onSelect(v);
     };
     el.addEventListener("scroll", onScroll);
-    return () => el.removeEventListener("scroll", onScroll);
-  }, [listRef, values, selected, onSelect]);
+    el.addEventListener("scrollend", clearScrolling);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("scrollend", clearScrolling);
+      clearScrolling();
+    };
+  }, [listRef, scrollingRef, values, selected, onSelect]);
 
   // One-time open nudge: a tiny oscillation that says "this scrolls".
   // Skipped for users who prefer reduced motion. (The section mounts on
@@ -251,6 +270,8 @@ export default function TimePicker({
   const minuteRef = useRef<HTMLInputElement>(null);
   const hourListRef = useRef<HTMLDivElement>(null);
   const minuteListRef = useRef<HTMLDivElement>(null);
+  const hourScrollingRef = useRef(false);
+  const minuteScrollingRef = useRef(false);
 
   useEffect(() => {
     if (document.activeElement !== hourRef.current)
@@ -259,15 +280,16 @@ export default function TimePicker({
       setMinuteText(value.slice(3, 5));
   }, [value]);
 
-  // Keep the wheels centered on the selected value (external changes too).
+  // Keep the wheels centered on the selected value (external changes too),
+  // without fighting active wheel/momentum scrolling.
   useEffect(() => {
     const hourEl = hourListRef.current;
-    if (hourEl) {
+    if (hourEl && !hourScrollingRef.current) {
       const target = (hour ?? 0) * ROW_H;
       if (Math.abs(hourEl.scrollTop - target) > 1) hourEl.scrollTop = target;
     }
     const minuteEl = minuteListRef.current;
-    if (minuteEl) {
+    if (minuteEl && !minuteScrollingRef.current) {
       const target = (minute ?? 0) * ROW_H;
       if (Math.abs(minuteEl.scrollTop - target) > 1)
         minuteEl.scrollTop = target;
@@ -383,6 +405,7 @@ export default function TimePicker({
             ariaLabel={(v) => "Hour " + v}
             colors={colors}
             listRef={hourListRef}
+            scrollingRef={hourScrollingRef}
             unit="hours"
           />
         </div>
@@ -395,6 +418,7 @@ export default function TimePicker({
             ariaLabel={(v) => "Minute " + v}
             colors={colors}
             listRef={minuteListRef}
+            scrollingRef={minuteScrollingRef}
             unit="minutes"
           />
         </div>

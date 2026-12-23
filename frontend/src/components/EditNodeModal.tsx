@@ -266,7 +266,7 @@ export default function EditNodeModal({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        background: "rgba(0,0,0,0.35)",
+        background: colors.backdrop,
       }}
       onClick={onCancel}
     >
@@ -300,7 +300,7 @@ export default function EditNodeModal({
               color: colors.text,
             }}
           >
-            Ensure Node
+            {isCreate ? "Create Node" : "Edit Node"}
           </h2>
           <button
             type="button"

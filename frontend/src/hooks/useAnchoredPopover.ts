@@ -11,12 +11,20 @@ let nextPopoverId = 1;
 export interface PopoverAnchor {
   /** Viewport Y for the popover's top edge (field bottom + gap). */
   top: number;
+  /** Viewport bottom offset when flipped above the field. */
+  bottom: number;
   /** Viewport X of the field's left edge. */
   left: number;
   /** Viewport distance from the window's right edge to the field's right. */
   right: number;
   /** Viewport Y the popover must not pass (window bottom minus margin). */
   maxBottom: number;
+  /** Available pixels below the field (with 8px viewport margin). */
+  spaceBelow: number;
+  /** Available pixels above the field (with 8px viewport margin). */
+  spaceAbove: number;
+  /** Current viewport width for horizontal clamping. */
+  viewportWidth: number;
 }
 
 /**
@@ -61,11 +69,17 @@ export function useAnchoredPopover(): {
     const el = elRef.current;
     if (!el) return null;
     const r = el.getBoundingClientRect();
+    const top = r.bottom + 4;
+    const maxBottom = window.innerHeight - 8;
     return {
-      top: r.bottom + 4,
+      top,
+      bottom: window.innerHeight - r.top + 4,
       left: r.left,
       right: window.innerWidth - r.right,
-      maxBottom: window.innerHeight - 8,
+      maxBottom,
+      spaceBelow: Math.max(0, maxBottom - top),
+      spaceAbove: Math.max(0, r.top - 12),
+      viewportWidth: window.innerWidth,
     };
   }, []);
 

@@ -90,7 +90,12 @@ interface GraphRendererProps {
   onAddNode?: (parentId: number) => void;
   selectedNodeId?: number | null;
   onNodeSelect?: (nodeId: number | null) => void;
-  centerTargetNodeId?: number | null;
+  /** Nonce-stamped request to center the viewport on a node (re-centers on repeat clicks). */
+  centerRequest?: { nodeId: number; nonce: number } | null;
+  /** Increment when loading a new document so initial auto-centering runs again. */
+  centerResetKey?: number;
+  /** Disable global keyboard shortcuts when a modal, dialog, or menu is open. */
+  shortcutsEnabled?: boolean;
   /** Zone deadlines display in (stored data stays UTC). */
   displayTimeZone: string;
 }
@@ -172,10 +177,22 @@ export default function GraphRenderer({
   onAddNode,
   selectedNodeId: externalSelectedNodeId,
   onNodeSelect,
-  centerTargetNodeId,
+  centerRequest,
+  centerResetKey = 0,
+  shortcutsEnabled = true,
   displayTimeZone,
 }: GraphRendererProps) {
-  const svgRef = useRef<SVGSVGElement>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [svgEl, setSvgEl] = useState<SVGSVGElement | null>(null);
+  const setSvgRef = useCallback((el: SVGSVGElement | null) => {
+    svgRef.current = el;
+    setSvgEl(el);
+  }, []);
+  const layoutRef = useRef<LayoutResult | null>(layout);
+  useEffect(() => {
+    layoutRef.current = layout;
+  }, [layout]);
+
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [isDragging, setIsDragging] = useState(false);
   const [hoveredNodeId, setHoveredNodeId] = useState<number | null>(null);
@@ -195,21 +212,28 @@ export default function GraphRenderer({
     [externalSelectedNodeId, onNodeSelect, setInternalSelectedNodeId],
   );
 
-  // Respond to external center request (e.g. from navigation panel)
+  // Respond to external center request (e.g. from navigation panel).
+  // Reading layout via ref avoids snapping the camera back on later edits/toggles.
   useEffect(() => {
-    if (centerTargetNodeId != null && svgRef.current && layout) {
-      const nodePos = layout.nodes[String(centerTargetNodeId)];
+    const currentLayout = layoutRef.current;
+    if (centerRequest != null && svgRef.current && currentLayout) {
+      const nodePos = currentLayout.nodes[String(centerRequest.nodeId)];
       if (nodePos) {
         const svg = svgRef.current;
         setViewport((v) => computeViewportForNode(svg, nodePos, v.zoom));
       }
     }
-  }, [centerTargetNodeId, layout]);
+  }, [centerRequest]);
 
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [viewportStart, setViewportStart] = useState({ x: 0, y: 0 });
   const [colors, setColors] = useState(readGraphColors);
   const hasCentered = useRef(false);
+
+  // Reset initial-center guard when a new document/workspace loads.
+  useEffect(() => {
+    hasCentered.current = false;
+  }, [centerResetKey]);
 
   // Re-read colors on theme switch via MutationObserver
   useEffect(() => {
@@ -221,7 +245,7 @@ export default function GraphRenderer({
     return () => observer.disconnect();
   }, []);
 
-  // Center viewport on first root node at first load only
+  // Center viewport on first root node at first load (and after document load)
   useEffect(() => {
     if (
       graph &&
@@ -237,7 +261,7 @@ export default function GraphRenderer({
         setViewport(computeViewportForNode(svgRef.current, rootPos, 1));
       }
     }
-  }, [graph, layout]);
+  }, [graph, layout, centerResetKey]);
 
   // -----------------------------------------------------------------------
   // Keyboard handler - Backspace / Delete triggers delete modal
@@ -245,7 +269,9 @@ export default function GraphRenderer({
   // -----------------------------------------------------------------------
 
   useEffect(() => {
+    if (!shortcutsEnabled) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       // Don't interfere with typing in inputs
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") {
@@ -276,7 +302,7 @@ export default function GraphRenderer({
 
     globalThis.addEventListener("keydown", handleKeyDown);
     return () => globalThis.removeEventListener("keydown", handleKeyDown);
-  }, [selectedNodeId, onDeleteNode, onAddNode, onNodeEdit]);
+  }, [shortcutsEnabled, selectedNodeId, onDeleteNode, onAddNode, onNodeEdit]);
 
   // -----------------------------------------------------------------------
   // Pan handlers
@@ -311,26 +337,30 @@ export default function GraphRenderer({
   }, []);
 
   // -----------------------------------------------------------------------
-  // Zoom handler
+  // Zoom handler (native non-passive listener so preventDefault works)
   // -----------------------------------------------------------------------
 
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? 0.9 : 1.1;
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return;
+  useEffect(() => {
+    if (!svgEl) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.deltaY === 0) return;
+      const delta = e.deltaY > 0 ? 0.9 : 1.1;
+      const rect = svgEl.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
 
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-
-    setViewport((v) => {
-      const newZoom = Math.min(3, Math.max(0.1, v.zoom * delta));
-      const scale = newZoom / v.zoom;
-      const x = mouseX - (mouseX - v.x) * scale;
-      const y = mouseY - (mouseY - v.y) * scale;
-      return { x, y, zoom: newZoom };
-    });
-  }, []);
+      setViewport((v) => {
+        const newZoom = Math.min(3, Math.max(0.1, v.zoom * delta));
+        const scale = newZoom / v.zoom;
+        const x = mouseX - (mouseX - v.x) * scale;
+        const y = mouseY - (mouseY - v.y) * scale;
+        return { x, y, zoom: newZoom };
+      });
+    };
+    svgEl.addEventListener("wheel", onWheel, { passive: false });
+    return () => svgEl.removeEventListener("wheel", onWheel);
+  }, [svgEl]);
 
   // -----------------------------------------------------------------------
   // Node interaction
@@ -459,8 +489,6 @@ export default function GraphRenderer({
   // -----------------------------------------------------------------------
   // Render
   // -----------------------------------------------------------------------
-
-  const { width: graphWidth, height: graphHeight } = layout.bounds;
 
   return (
     <div
@@ -706,7 +734,7 @@ export default function GraphRenderer({
 
       {/* SVG canvas */}
       <svg
-        ref={svgRef}
+        ref={setSvgRef}
         style={{
           width: "100%",
           height: "100%",
@@ -717,7 +745,6 @@ export default function GraphRenderer({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
-        onWheel={handleWheel}
         onClick={(e) => {
           if (e.target === svgRef.current) {
             setSelectedNodeId(null);
@@ -745,13 +772,7 @@ export default function GraphRenderer({
         <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
           <circle cx="10" cy="10" r="0.5" fill={colors.grid} />
         </pattern>
-        <rect
-          x={-graphWidth * 10}
-          y={-graphHeight * 10}
-          width={graphWidth * 20}
-          height={graphHeight * 20}
-          fill="url(#grid)"
-        />
+        <rect x={0} y={0} width="100%" height="100%" fill="url(#grid)" />
 
         {/* Transform group for pan/zoom */}
         <g
