@@ -85,8 +85,8 @@ pnpm --version
 If any of these commands fail, double-check your installation before proceeding.
 
 This project pins exact toolchain versions for reproducible builds: Rust
-`1.95.0` (via `rust-toolchain.toml`, rustup switches to it automatically),
-pnpm `12.11.2` + Node `26.7.0` (pinned via the `packageManager` field and
+`1.100.1` (via `rust-toolchain.toml`, rustup switches to it automatically),
+pnpm `12.15.0` + Node `26.7.0` (pinned via the `packageManager` field and
 CI) and wasm-pack `0.15.0` (pinned in the CI workflows). All dependency
 versions are pinned exactly in `frontend/package.json` /
 `pnpm-lock.yaml` and `ichor/Cargo.toml` - no caret/tilde ranges - so
@@ -104,7 +104,7 @@ can import.
 cargo check --manifest-path ichor/Cargo.toml
 cargo build --verbose --manifest-path ichor/Cargo.toml
 cargo test --verbose --manifest-path ichor/Cargo.toml
-wasm-pack build --release --target web
+wasm-pack build --release ichor --target web
 ```
 
 #### Step B: Build up the Frontend
@@ -184,7 +184,7 @@ In supported browsers, Taskman can write changes to disk automatically after eac
 
 | Browser | Auto-Save | Notes |
 |---|---|---|
-| Chrome, Edge, Brave | ✅ | Requires **secure context** (HTTPS or `localhost`). Chrome Dev/Canary builds may need `chrome://flags/#file-system-access-api` enabled. |
+| Chrome, Edge, Brave | ✅ | Requires **secure context** (HTTPS or a loopback host such as `localhost` / `127.0.0.1`). Chrome Dev/Canary builds may need `chrome://flags/#file-system-access-api` enabled. |
 | Firefox | ⚠️ | Not yet tested.. |
 | Safari | ⚠️ | Not yet tested.. |
 
@@ -196,7 +196,7 @@ the fix. The three causes and their remedies:
 
 | Cause | Meaning | Fix |
 |---|---|---|
-| Insecure context | Page opened over plain `http://` at a non-localhost host (e.g. `127.0.0.1`, a LAN IP) | Open the app at `http://localhost:<port>` (localhost counts as a secure context) or serve over HTTPS |
+| Insecure context | Page opened over plain `http://` at a non-loopback host (e.g. a LAN IP) | Open the app at `http://localhost:<port>` (loopback hosts such as `localhost` and `127.0.0.1` count as secure contexts, though they are distinct storage origins) or serve over HTTPS |
 | Chromium flags/version | Chromium-based browser without the API exposed | Check `chrome://flags/#file-system-access-api` (Edge: `edge://flags`) or update the browser |
 | Browser unsupported | Firefox / Safari (no File System Access API) | Save As falls back to a plain download; auto-save to a tracked file is unavailable |
 
@@ -212,7 +212,7 @@ Deep-dive checklist, if the tooltip alone isn't enough:
 
 1. Open the browser console and look for the `[autoSave] diagnostics` group.
 2. If `showSaveFilePicker: undefined`, check `chrome://flags/#file-system-access-api`.
-3. Ensure you're on HTTPS or `localhost` - the API requires a secure context.
+3. Ensure you're on HTTPS or a loopback host (`localhost` / `127.0.0.1`) - the API requires a secure context.
 4. Firefox and Safari are not yet tested; behavior is unknown.
 
 ## 📱 PWA - Install Taskman
@@ -266,7 +266,9 @@ Build locally and upload `frontend/public/` to any static host (Netlify,
 Vercel, Cloudflare Pages, S3 + CloudFront, etc.):
 
 ```bash
-cd frontend && pnpm build
+# From root
+wasm-pack build --release ichor --target web
+pnpm --dir frontend build
 # Serve the contents of frontend/public/
 ```
 

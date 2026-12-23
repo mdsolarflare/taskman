@@ -1,10 +1,10 @@
 name: Run project build & tests
 
 on:
-  push:
-    branches: ["main"]
+  # Pushes to main are verified and deployed by static.yml.
   pull_request:
     branches: ["main"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,11 +21,11 @@ jobs:
 
       # ─── Rust (ichor) ─────────────────────────────────────────────
 
-      - name: Lint Rust
-        run: cargo check --manifest-path ichor/Cargo.toml
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path ichor/Cargo.toml -- --check
 
-      - name: Build Rust
-        run: cargo build --verbose --manifest-path ichor/Cargo.toml
+      - name: Lint Rust (clippy)
+        run: cargo clippy --manifest-path ichor/Cargo.toml --all-targets -- -D warnings
 
       - name: Test Rust
         run: cargo test --verbose --manifest-path ichor/Cargo.toml
@@ -33,11 +33,7 @@ jobs:
       - name: Install wasm-pack
         run: cargo install wasm-pack --version 0.15.0
 
-      #- name: Install audit
-      #  run: cargo install cargo-audit
-      #
-      #- name: Run audit TODO manifest-path doesn't work
-      #  run: cargo audit --manifest-path ichor/Cargo.toml
+      # Note: cargo-audit is deferred while serde_yaml =0.9.34 stays pinned (see #116 / ROADMAP.md).
 
       - name: Build WASM
         run: wasm-pack build --release ichor --target web
@@ -57,9 +53,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Vendor WASM glue files
-        run: pnpm --dir frontend vendor-wasm
-
       - name: Verify formatting and styles
         run: pnpm --dir frontend fmt:check
 
@@ -69,5 +62,5 @@ jobs:
       - name: Run Typescript Tests
         run: pnpm --dir frontend test
 
-      - name: Build Frontend (production)
+      - name: Build Frontend (vendors WASM + type-checks)
         run: pnpm --dir frontend build

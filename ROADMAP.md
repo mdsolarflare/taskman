@@ -62,7 +62,7 @@ bloat. No TODO/FIXME markers, no stray console statements, minimal Rust deps
   function. The one deliberate `console.warn` in `main.tsx` (SW
   registration failure) remains always-on by design.
 
-- **Split `App.tsx` (~1108 lines)** - Handles 6+ concerns: state management
+- **Split `App.tsx` (~~`~1108 lines`~~ — updated 2026-12-23: 1,592 lines on `main`)** - Handles 6+ concerns: state management
   (10 separate `useState` calls), file I/O (`loadYaml`, open/new/save/load-sample),
   workspace persistence (debounced localStorage + mount restore), node CRUD
   (edit/add/delete handlers), menu UI (~260 lines of inline dropdown JSX), and
@@ -81,13 +81,13 @@ bloat. No TODO/FIXME markers, no stray console statements, minimal Rust deps
   repeat across ~5 components. Known trade-off of zero-CSS design; shared
 ## Security Hardening - Unresolved ?Low? Risk Items (SecOps Audit Findings)
 
-- [ ] **Replace `unwrap()` with `.expect()` in Rust graph code** (`ichor/src/graph/mod.rs` lines 192, 245, 358, 360, 374) - Bare `.unwrap()` calls will panic if internal graph state becomes inconsistent. In WASM this propagates to JS with stack traces that expose function names and memory layout. With `strip = true` now enabled this is mitigated, but `.expect("context")` is still better practice for debugging. _(low priority)_
+- ~~[ ] **Replace `unwrap()` with `.expect()` in Rust graph code** (`ichor/src/graph/mod.rs` lines 192, 245, 358, 360, 374)~~ - **Resolved/Stale (verified 2026-12-23):** production code in `ichor/src/graph.rs` (moved from `ichor/src/graph/mod.rs` in PR #122) contains zero `.unwrap()` calls; only unit tests inside `mod tests` use `.unwrap()`. _(Original note retained for history: bare `.unwrap()` calls in WASM propagate with panic traces; `strip = true` mitigates symbol exposure.)_
 
 - [x] **Add `robots.txt`** (`frontend/public/`) — DONE (2026-09-26): added with `User-agent: *` / `Allow: /` — the site is intentionally indexable; the file exists to make that explicit rather than to block crawlers.
 
 - ~~**Add `ichor/pkg/` to `.gitignore`**~~ - **Resolved (2026-09-26):** `ichor/pkg/` is now in the root `.gitignore`. (The audit claim that it was "NOT gitignored" was itself stale - wasm-pack auto-generates a self-ignoring `ichor/pkg/.gitignore` on every build - but that file is transient, so the root-level rule is the durable fix.)
 
-- ~~**Document WASM build as deploy prerequisite**~~ — **Stale (verified 2026-09-18):** the claim "CI now builds WASM but doesn't deploy" is wrong — `.github/workflows/static.yml` builds WASM, vendors it, and deploys `frontend/public/` to Pages. Residual kernel: *manual* deploys to other static hosts still require `wasm-pack build` + `pnpm task vendor-wasm` first, or the app ships without its brain and fails silently. Worth one line in the README "Other Static Hosts" section. _(low priority)_
+- ~~**Document WASM build as deploy prerequisite**~~ — **Stale (verified 2026-09-18):** the claim "CI now builds WASM but doesn't deploy" is wrong — `.github/workflows/static.yml` builds WASM, vendors it, and deploys `frontend/public/` to Pages. Residual kernel: *manual* deploys to other static hosts still require `wasm-pack build` + `pnpm task vendor-wasm` first, or the app ships without its brain and fails silently. Worth one line in the README "Other Static Hosts" section. _(Resolved 2026-12-23: README "Other Static Hosts" now includes `wasm-pack build --release ichor --target web`.)_
 
 ## README Inaccuracies (found during PWA study, 2026-09-18 - resolved 2026-09-26)
 
@@ -98,7 +98,7 @@ bloat. No TODO/FIXME markers, no stray console statements, minimal Rust deps
 
 - `docs/REINGOLD-TILFORD.md` is background reading, **not** a spec for the current layout engine. Describes the academic version (contours, threaded pointers, two-pass with `shift`/`change` bookkeeping). The actual TS implementation uses a bounding-box heuristic - justified by the constraint that X=depth means nodes in different columns can't overlap. The June bugfix doc (`records-pain/layout-y-axis-spacing.md`) is the authoritative reference. One-line pointer clarification would prevent future agent confusion.
 
-- The test-coverage inventory (`docs/records-pain/test-coverage-inventory.md`) accurately tracks 89 tests across 4 files. Its "Coverage Gaps" section is the authoritative source for what is NOT tested (React components, WASM boundary). **PWA implication (resolved 2026-09-25):** the SW/install surface now HAS automated coverage - `frontend/e2e/` runs 3 CDP-driven tests in headless Edge (boot, localStorage persistence, SW precache + offline reload). React component rendering remains the untested gap.
+- The test-coverage inventory (`docs/records-pain/test-coverage-inventory.md`) ~~accurately tracks 89 tests across 4 files~~ - **Updated (2026-12-23):** refreshed to **126 unit tests** (65 `ichor`, 7 `native`, 54 frontend) + **14 E2E tests** (`frontend/e2e/e2e.test.ts`). Its "Coverage Gaps" section remains the reference for what is NOT tested (React component rendering, `useAutoSave` hook lifecycle). **PWA implication (resolved 2026-09-25):** the SW/install surface now HAS automated coverage via CDP-driven headless Chrome/Edge E2E tests.
 
 ## Dependency Decisions
 

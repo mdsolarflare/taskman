@@ -6,12 +6,10 @@ launches and works like a native app, fully offline.
 
 ## Where to click
 
-<!-- TODO(dalton): replace the placeholder below with the real screenshot.
-     Drop the file at docs/assets/pwa-install.png (keep the filename) and
-     this line will render it without further edits. -->
+<!-- TODO(dalton): add the real screenshot at docs/assets/pwa-install.png and
+     restore: ![Where the install button appears in the browser](assets/pwa-install.png) -->
 
-![Where the install button appears in the browser](assets/pwa-install.png)
-*Placeholder - screenshot showing the install button location, to be added.*
+*Screenshot placeholder - `docs/assets/pwa-install.png` has not been added yet.*
 
 The in-app route: open the **☰ menu → Install Taskman…**. This entry only
 appears when the browser has decided the app is installable (Chromium

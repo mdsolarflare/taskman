@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.11.2",
+  "packageManager": "pnpm@12.15.0",
   "scripts": {
     "serve": "node serve.ts",
     "clean": "node -e \"require('fs').rmSync('public/dist',{recursive:true,force:true})\"",
