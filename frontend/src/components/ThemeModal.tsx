@@ -133,9 +133,15 @@ function ColorInput({
   value: string;
   onChange: (variable: ColorVariable, value: string) => void;
 }) {
+  const isHex6 = /^#[0-9a-f]{6}$/i.test(value.trim());
+  const showFormatHint =
+    variable !== "--backdrop" && value.trim().length > 0 && !isHex6;
+  const inputId = `theme-color-${variable}`;
+
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
       <label
+        htmlFor={inputId}
         style={{
           fontSize: 12,
           fontFamily: "system-ui, -apple-system, sans-serif",
@@ -147,56 +153,65 @@ function ColorInput({
       >
         {label}
       </label>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          flex: 1,
-          minWidth: 0,
-        }}
-      >
-        <input
-          type="color"
-          value={
-            variable === "--backdrop"
-              ? "#000000"
-              : /^rgba?/.test(value)
-                ? "#000000"
-                : value
-          }
-          onChange={(e) => onChange(variable, e.target.value)}
-          disabled={variable === "--backdrop"}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div
           style={{
-            width: 32,
-            height: 28,
-            flexShrink: 0,
-            border: "1px solid var(--border-color)",
-            borderRadius: 4,
-            padding: 0,
-            cursor: variable === "--backdrop" ? "not-allowed" : "pointer",
-            background: "transparent",
-          }}
-        />
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => onChange(variable, e.target.value)}
-          style={{
-            flex: 1,
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
             minWidth: 0,
-            padding: "4px 8px",
-            fontSize: 12,
-            fontFamily: "monospace",
-            border: "1px solid var(--border-color)",
-            borderRadius: 4,
-            outline: "none",
-            boxSizing: "border-box",
-            color: "var(--text-primary)",
-            background: "var(--bg-primary)",
           }}
-          placeholder="#hex or rgba()"
-        />
+        >
+          <input
+            type="color"
+            aria-label={`${label} color swatch`}
+            value={variable === "--backdrop" || !isHex6 ? "#000000" : value}
+            onChange={(e) => onChange(variable, e.target.value)}
+            disabled={variable === "--backdrop"}
+            style={{
+              width: 32,
+              height: 28,
+              flexShrink: 0,
+              border: "1px solid var(--border-color)",
+              borderRadius: 4,
+              padding: 0,
+              cursor: variable === "--backdrop" ? "not-allowed" : "pointer",
+              background: "transparent",
+            }}
+          />
+          <input
+            id={inputId}
+            type="text"
+            value={value}
+            onChange={(e) => onChange(variable, e.target.value)}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              padding: "4px 8px",
+              fontSize: 12,
+              fontFamily: "monospace",
+              border: "1px solid var(--border-color)",
+              borderRadius: 4,
+              outline: "none",
+              boxSizing: "border-box",
+              color: "var(--text-primary)",
+              background: "var(--bg-primary)",
+            }}
+            placeholder="#rrggbb or rgba()"
+          />
+        </div>
+        {showFormatHint && (
+          <div
+            style={{
+              marginTop: 2,
+              fontSize: 10,
+              color: "var(--text-secondary)",
+            }}
+          >
+            Color swatch supports #rrggbb hex; custom CSS values still apply on
+            Save.
+          </div>
+        )}
       </div>
     </div>
   );

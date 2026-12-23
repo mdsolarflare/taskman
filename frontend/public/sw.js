@@ -18,7 +18,7 @@
 
 // AUTO-STAMPED by gen-revision.ts - do not edit by hand.
 const BUILD_ID =
-  "84996a1e01547b4d2a872022b5f05588941f26360927527dd8c189cabe1d4c65";
+  "52418079eb5756e17a5a936667484d30f24f24cf3b33f693d66cee9ae58eb451";
 
 importScripts("./dist/cache-manifest.js");
 
@@ -91,7 +91,10 @@ self.addEventListener("fetch", (event) => {
       return fetch(req).then((res) => {
         if (res.ok) {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          caches
+            .open(CACHE_NAME)
+            .then((c) => c.put(req, copy).catch(() => {}))
+            .catch(() => {});
         }
         return res;
       });

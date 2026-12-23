@@ -32,13 +32,20 @@ function cityLabel(timeZone: string): string {
   return city.replace(/_/g, " ");
 }
 
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>();
+
 /** Current UTC offset of a zone, e.g. "GMT-7" / "GMT+5:30". */
 function zoneOffsetLabel(timeZone: string): string {
   try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      timeZoneName: "shortOffset",
-    }).formatToParts(new Date());
+    let fmt = offsetFormatters.get(timeZone);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        timeZoneName: "shortOffset",
+      });
+      offsetFormatters.set(timeZone, fmt);
+    }
+    const parts = fmt.formatToParts(new Date());
     return parts.find((p) => p.type === "timeZoneName")?.value ?? timeZone;
   } catch {
     return timeZone;

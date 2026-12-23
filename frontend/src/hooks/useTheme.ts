@@ -67,10 +67,15 @@ function loadCustomColors(): ColorMap | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_CUSTOM);
     if (raw) {
-      const parsed = JSON.parse(raw) as ColorMap;
-      // Validate that all keys exist
-      if (COLOR_VARIABLES.every((v) => v in parsed)) {
-        return parsed;
+      const parsed: unknown = JSON.parse(raw);
+      // Validate that parsed is a plain object containing all color keys
+      if (
+        parsed !== null &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        COLOR_VARIABLES.every((v) => v in parsed)
+      ) {
+        return parsed as ColorMap;
       }
     }
   } catch {
@@ -105,6 +110,10 @@ export function readCurrentColors(): ColorMap {
  */
 let customStyleTag: HTMLStyleElement | null = null;
 
+function sanitizeCssValue(value: string): string {
+  return value.replace(/[;{}\r\n]/g, "").trim();
+}
+
 export function injectCustomStyle(colors: ColorMap): void {
   if (!customStyleTag) {
     customStyleTag = document.createElement("style");
@@ -112,9 +121,10 @@ export function injectCustomStyle(colors: ColorMap): void {
     document.head.appendChild(customStyleTag);
   }
 
-  const rules = COLOR_VARIABLES.map(
-    (v) => `  ${v}: ${colors[v as ColorVariable]};`,
-  );
+  const rules = COLOR_VARIABLES.flatMap((v) => {
+    const safe = sanitizeCssValue(colors[v as ColorVariable]);
+    return safe ? [`  ${v}: ${safe};`] : [];
+  });
   customStyleTag.textContent = `[data-theme="custom"] {\n${rules.join(
     "\n",
   )}\n}`;
@@ -145,9 +155,6 @@ interface UseThemeReturn {
   /** All available themes */
   themes: typeof THEMES;
 
-  /** Cycle to the next named theme (skips custom) */
-  cycleTheme: () => void;
-
   /** Switch to a specific theme by id */
   switchTheme: (id: ThemeId | "custom") => void;
 
@@ -163,54 +170,32 @@ interface UseThemeReturn {
 
 export function useTheme(): UseThemeReturn {
   const [activeTheme, setActiveTheme] = useState<ThemeId | "custom">(loadTheme);
+  const [hasCustom, setHasCustom] = useState<boolean>(
+    () => loadCustomColors() !== null,
+  );
+  const [currentColors, setCurrentColors] =
+    useState<ColorMap>(readCurrentColors);
 
   const initialized = useRef(false);
 
-  // Apply theme on mount and when it changes
+  // Apply persisted theme once on mount (DOM side effect only).
   useEffect(() => {
     if (initialized.current) return;
     initialized.current = true;
-
     applyThemeToDom(activeTheme);
-
     if (activeTheme === "custom") {
       const custom = loadCustomColors();
       if (custom) {
         injectCustomStyle(custom);
       }
     }
-  }, [activeTheme]);
-
-  // Update currentColors whenever theme changes
-  const [currentColors, setCurrentColors] =
-    useState<ColorMap>(readCurrentColors);
-
-  useEffect(() => {
-    // Small delay to let CSS apply before reading computed values
-    const timer = setTimeout(() => {
+    const raf = requestAnimationFrame(() => {
       setCurrentColors(readCurrentColors());
-    }, 50);
-    return () => clearTimeout(timer);
+    });
+    return () => cancelAnimationFrame(raf);
   }, [activeTheme]);
 
   const activeThemeLabel = getThemeLabel(activeTheme);
-
-  const hasCustom = loadCustomColors() !== null;
-
-  const cycleTheme = useCallback(() => {
-    setActiveTheme((prev) => {
-      const idx = THEMES.findIndex((t) => t.id === prev);
-      const nextIdx = (idx + 1) % THEMES.length;
-      const next = THEMES[nextIdx].id;
-      saveTheme(next);
-      applyThemeToDom(next);
-      // Remove custom style if switching away from custom
-      if (prev === "custom") {
-        removeCustomStyle();
-      }
-      return next;
-    });
-  }, []);
 
   const switchTheme = useCallback((id: ThemeId | "custom") => {
     if (id === "custom") {
@@ -228,6 +213,7 @@ export function useTheme(): UseThemeReturn {
       removeCustomStyle();
     }
     setActiveTheme(id);
+    setCurrentColors(readCurrentColors());
   }, []);
 
   /**
@@ -241,6 +227,7 @@ export function useTheme(): UseThemeReturn {
     injectCustomStyle(colors);
     applyThemeToDom("custom");
     saveTheme("custom");
+    setHasCustom(true);
     setActiveTheme("custom");
     setCurrentColors(colors);
   }, []);
@@ -249,7 +236,6 @@ export function useTheme(): UseThemeReturn {
     activeTheme,
     activeThemeLabel,
     themes: THEMES,
-    cycleTheme,
     switchTheme,
     hasCustom,
     currentColors,

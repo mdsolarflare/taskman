@@ -15,6 +15,8 @@
  */
 
 import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const SHELL_FILES = [
   "index.html",
@@ -31,7 +33,7 @@ const SHELL_FILES = [
   "dist/ichor_bg.wasm",
 ];
 
-const pub = new URL("./public/", import.meta.url);
+const pubDir = fileURLToPath(new URL("./public/", import.meta.url));
 
 async function sha256(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest(
@@ -43,16 +45,9 @@ async function sha256(bytes: Uint8Array): Promise<string> {
     .join("");
 }
 
-// URL→Windows-path conversion (node:fs cannot read MSYS paths; .pathname
-// yields /C:/... on Windows which fs treats as a drive-relative path).
-function toFsPath(url: URL): string {
-  const m = url.pathname.match(/^\/([A-Za-z]:\/.*)/);
-  return m?.[1] ?? url.pathname;
-}
-
 const files: Array<{ path: string; hash: string }> = [];
 for (const rel of SHELL_FILES) {
-  const bytes = await readFile(toFsPath(new URL(rel, pub)));
+  const bytes = await readFile(join(pubDir, rel));
   const hash = await sha256(bytes);
   files.push({ path: rel, hash });
 }
@@ -73,13 +68,13 @@ const out =
   `// forces a service-worker update (see public/sw.js).\n` +
   `self.CACHE_MANIFEST = ${JSON.stringify(manifest, null, 2)};\n`;
 
-await writeFile(toFsPath(new URL("dist/cache-manifest.js", pub)), out);
+await writeFile(join(pubDir, "dist", "cache-manifest.js"), out);
 
 // Stamp the buildId into the SW main script. Chromium byte-compares only the
 // MAIN sw script on its update check; a changed importScripts'd manifest
 // alone never triggers an update - so without this stamp the shell would be
 // pinned to the first build the browser ever saw.
-const swPath = toFsPath(new URL("sw.js", pub));
+const swPath = join(pubDir, "sw.js");
 const swSrc = await readFile(swPath, "utf8");
 // Whitespace-tolerant: prettier may wrap the line after `=` (string literal
 // on the following line), so match comment + declaration across both shapes.

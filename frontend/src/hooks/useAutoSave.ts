@@ -12,6 +12,21 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type AutoSaveBlockReason,
+  type AutoSaveDiagnosis,
+  deriveAutoSaveDiagnosis,
+  deriveBaseStatus,
+  type SaveStatus,
+} from "./autoSaveHelpers.ts";
+
+export {
+  type AutoSaveBlockReason,
+  type AutoSaveDiagnosis,
+  deriveAutoSaveDiagnosis,
+  deriveBaseStatus,
+  type SaveStatus,
+};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -51,9 +66,6 @@ interface FsWindow {
   }): Promise<FsFileHandle[]>;
 }
 
-export type SaveStatus =
-  "idle" | "saving" | "error" | "disabled" | "unsupported";
-
 export type OpenFileResult =
   | { status: "opened"; text: string; fileName: string }
   | { status: "cancelled" }
@@ -81,7 +93,7 @@ export interface UseAutoSaveReturn {
   /** Trigger debounced file write with current YAML (called after CRUD completes) */
   scheduleSave: (yaml: string) => void;
   /** Clear the persisted file association (e.g., on "New") */
-  clearHandle: () => void;
+  clearHandle: () => Promise<void>;
   /** Toggle auto-save on/off */
   toggleAutoSave: (enabled?: boolean) => void;
   /** Write immediately (bypasses debounce) */
@@ -202,58 +214,6 @@ function isChromiumLikeUA(ua: string): boolean {
   return /Chrom/.test(ua);
 }
 
-export type AutoSaveBlockReason =
-  "ok" | "insecure-context" | "flags-or-version" | "browser-unsupported";
-
-export interface AutoSaveDiagnosis {
-  /** True when the File System Access API is usable right here. */
-  supported: boolean;
-  reason: AutoSaveBlockReason;
-  /** Fix-it text for the failing reason ("" when ok). */
-  remediation: string;
-}
-
-/**
- * Map environment facts to a blocked-cause + remediation. Pure - unit
- * tested. Picker presence implies a usable context (browsers only expose
- * the pickers in secure contexts), so it is checked first.
- */
-export function deriveAutoSaveDiagnosis(
-  isSecureContext: boolean,
-  hasSavePicker: boolean,
-  hasOpenPicker: boolean,
-  isChromiumLike: boolean,
-): AutoSaveDiagnosis {
-  if (hasSavePicker || hasOpenPicker) {
-    return { supported: true, reason: "ok", remediation: "" };
-  }
-  if (!isSecureContext) {
-    return {
-      supported: false,
-      reason: "insecure-context",
-      remediation:
-        "Auto-save needs a secure context - open the app at http://localhost:<port> " +
-        "(localhost counts as secure; 127.0.0.1 and LAN-IP hosts do not) or serve over https.",
-    };
-  }
-  if (isChromiumLike) {
-    return {
-      supported: false,
-      reason: "flags-or-version",
-      remediation:
-        "This Chromium build does not expose the File System Access API - check " +
-        "chrome://flags/#file-system-access-api (Edge: edge://flags) or update the browser.",
-    };
-  }
-  return {
-    supported: false,
-    reason: "browser-unsupported",
-    remediation:
-      "This browser has no File System Access API (e.g. Firefox/Safari) - " +
-      "Save As falls back to a download; auto-save to a tracked file is unavailable.",
-  };
-}
-
 const AUTO_SAVE_DEBUG_KEY = "taskman_autosave_debug";
 
 /** Debug gate for chatty per-CRUD traces (?debug=autosave or localStorage). */
@@ -272,21 +232,6 @@ function isAutoSaveDebugEnabled(): boolean {
 }
 
 const AUTO_SAVE_DEBUG = isAutoSaveDebugEnabled();
-
-/**
- * Derive the base status from state. Used as the default when no async
- * operation ("saving") or error is in progress.
- */
-export function deriveBaseStatus(
-  supported: boolean,
-  autoSaveEnabled: boolean,
-  hasHandle: boolean,
-): SaveStatus {
-  if (!supported) return "unsupported";
-  if (!autoSaveEnabled) return "disabled";
-  if (!hasHandle) return "disabled";
-  return "idle";
-}
 
 /**
  * Legacy download fallback for browsers that don't support showSaveFilePicker.
